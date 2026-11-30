@@ -18,6 +18,15 @@ const I = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>',
+  chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-7"/></svg>',
+  dumb: '<svg viewBox="0 0 24 24"><path d="M3 9v6M7 6v12M17 6v12M21 9v6M7 12h10"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>',
+  sync: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14 5M4 12a8 8 0 0 1 14-5M18 3v4h-4M6 21v-4h4"/></svg>',
+  half: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>',
+  db: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
@@ -27,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.11.30-9'; // shown in Settings > About; bump with each release
+const VERSION = '2026.11.30-10'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -224,11 +233,11 @@ function scrub(e) {
 }
 document.addEventListener('pointermove', scrub); document.addEventListener('pointerdown', scrub);
 
-const rw = (p, label, val = '') => `<button class="rw" data-a="sp" data-p="${p}"><span><b>${label}</b></span><small>${esc(val)}</small>${I.chev}</button>`;
+const rw = (p, label, val = '', ic = 'info') => `<button class="rw" data-a="sp" data-p="${p}"><i class="ti">${I[ic]}</i><span><b>${label}</b></span><small>${esc(val)}</small>${I.chev}</button>`;
 const tg = (k, label, hint) => `<button class="rw" data-a="tg" data-k="${k}" role="switch" aria-checked="${DB.settings[k] !== false}"><span><b>${label}</b><small>${hint}</small></span><i class="tgl${DB.settings[k] !== false ? ' on' : ''}"></i></button>`;
 const pick = (k, v, label, on) => `<button class="rw${on ? ' on' : ''}" data-a="setv" data-k="${k}" data-v="${v}"><span><b>${label}</b></span><span class="ck">${I.check}</span></button>`;
 const seg = (k, opts, v) => `<div class="seg">${opts.map(([o, l]) => `<button class="${v === o ? 'on' : ''}" data-a="setv" data-k="${k}" data-v="${o}">${l}</button>`).join('')}</div>`;
-const shead = t => `<header><div><button class="txt bk" data-a="sp" data-p="">${I.back}Settings</button><h1>${t}</h1></div></header>`;
+const shead = t => `<div class="nb"><button class="bk" data-a="sp" data-p="">${I.back}Settings</button><b>${t}</b><span></span></div>`;
 // [name, sessions] for gyms or partners, most used first.
 function tally(f, skip) {
   const n = {};
@@ -243,10 +252,10 @@ function exList(q) {
 }
 const SP = {
   '': s => head('Settings', 'Version ' + VERSION, false) +
-    `<section class="card rows">${rw('requests', 'Change requests', DB.requests.length ? DB.requests.length + ' open' : '')}</section>
-    <h2>Training</h2><section class="card rows">${rw('training', 'Goal and units', (s.goal ? s.goal + ' a week · ' : '') + U())}${rw('prog', 'Progress and PRs', (s.metric === '1rm' ? 'Est. 1RM' : 'Top weight') + (s.pr === false ? '' : ' · PRs on'))}</section>
-    <h2>Your lists</h2><section class="card rows">${rw('exercises', 'Exercises', DB.exercises.length)}${rw('routines', 'Routines', DB.templates.length)}${rw('places', 'Gyms and partners', tally('location').length + ' · ' + tally('with').length)}</section>
-    <h2>App</h2><section class="card rows">${rw('sync', 'Google sync', !s.url ? 'Off' : s.err ? 'Error' : 'Connected')}${rw('look', 'Appearance')}${rw('data', 'Data')}${rw('about', 'About')}</section>`,
+    `<section class="card rows">${rw('requests', 'Change requests', DB.requests.length ? DB.requests.length + ' open' : '', 'note')}</section>
+    <h2>Training</h2><section class="card rows">${rw('training', 'Goal and units', (s.goal ? s.goal + ' a week · ' : '') + U(), 'target')}${rw('prog', 'Progress and PRs', (s.metric === '1rm' ? 'Est. 1RM' : 'Top weight') + (s.pr === false ? '' : ' · PRs on'), 'chart')}</section>
+    <h2>Your lists</h2><section class="card rows">${rw('exercises', 'Exercises', DB.exercises.length, 'dumb')}${rw('routines', 'Routines', DB.templates.length, 'list')}${rw('places', 'Gyms and partners', tally('location').length + ' · ' + tally('with').length, 'pin')}</section>
+    <h2>App</h2><section class="card rows">${rw('sync', 'Google sync', !s.url ? 'Off' : s.err ? 'Error' : 'Connected', 'sync')}${rw('look', 'Appearance', '', 'half')}${rw('data', 'Data', '', 'db')}${rw('about', 'About', '', 'info')}</section>`,
   requests: s => shead('Change requests') + `<section class="card"><label>New request<textarea class="rq" rows="3" placeholder="A bug, an idea, something to change. Tap the mic on your keyboard to dictate."></textarea></label>
     <button class="add acc" data-a="rqAdd">Save request</button>
     ${[...DB.requests].reverse().map(r => `<div class="rqi"><span><b>${esc(r.text)}</b><small>${new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></span><button class="icon sm" data-a="rqDel" data-id="${r.id}" aria-label="Delete request">${I.x}</button></div>`).join('')}
@@ -280,6 +289,57 @@ function bindSettings() {
   };
   if (q) q.oninput = () => $('.xl', v).innerHTML = exList(q.value);
 }
+// Settings navigation, modelled on iOS: the new page slides in from the right while the old one
+// drifts left and dims; going back reverses it. The old page stays visible as a "ghost" copy.
+const NAV = { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' };
+let rootY = 0, swipe = null;
+function ghost(top) {
+  const g = $('#view').cloneNode(true);
+  g.removeAttribute('id'); g.className = 'ghost'; g.style.top = -scrollY + 'px'; if (top) g.style.zIndex = 2;
+  const nb = $('.nb', g); if (nb) nb.style.cssText = `position:relative;top:${scrollY}px`; // keep the stuck title bar where it was
+  document.body.append(g);
+  return g;
+}
+function go(p, back) {
+  const v = $('#view'), g = ghost(back), W = innerWidth;
+  if (!back && !sp) rootY = scrollY;
+  sp = p; render(true); scrollTo(0, back ? rootY : 0);
+  const out = { transform: 'translateX(-30%)', opacity: .5 }, off = { transform: `translateX(${W}px)` }, rest = { transform: 'none', opacity: 1 };
+  g.animate(back ? [rest, off] : [rest, out], NAV).onfinish = () => g.remove();
+  v.animate(back ? [out, rest] : [off, rest], NAV);
+}
+// Swipe right on a settings sub-page to go back. The page under the finger is moved, never replaced,
+// until the gesture ends (replacing the touched element mid-gesture ends the touch on iOS).
+addEventListener('touchstart', e => {
+  swipe = tab === 'settings' && sp && !cur && !$('.sheet') && !$('.dlg') && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+}, { passive: true });
+addEventListener('touchmove', e => {
+  if (!swipe) return;
+  const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, v = $('#view');
+  if (!swipe.g) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return swipe = null; // it is a scroll
+    if (dx < 12) return;
+    const g = swipe.g = document.createElement('main'); // the Settings list, shown underneath
+    g.className = 'ghost'; g.innerHTML = SP[''](DB.settings); g.style.top = -rootY + 'px'; document.body.append(g);
+  }
+  e.preventDefault();
+  const d = Math.max(0, dx), k = d / innerWidth, now = Date.now();
+  swipe.v = (d - (swipe.d || 0)) / Math.max(1, now - (swipe.t || now)); swipe.d = d; swipe.t = now; // px per ms
+  v.style.transform = `translateX(${d}px)`; swipe.g.style.transform = `translateX(${-30 * (1 - k)}%)`; swipe.g.style.opacity = .5 + .5 * k;
+}, { passive: false });
+const swipeEnd = () => {
+  const s = swipe, v = $('#view'); swipe = null;
+  if (!s?.g) return;
+  const done = s.d / innerWidth > .35 || s.v > .4, o = { ...NAV, duration: 300 }, W = `translateX(${innerWidth}px)`;
+  s.g.animate([{ transform: s.g.style.transform, opacity: s.g.style.opacity }, done ? { transform: 'none', opacity: 1 } : { transform: 'translateX(-30%)', opacity: .5 }], o);
+  v.animate([{ transform: v.style.transform }, { transform: done ? W : 'none' }], o).onfinish = () => {
+    if (done) { sp = ''; render(true); scrollTo(0, rootY); } // let go early: stay on the sub-page
+    v.style.transform = ''; s.g.remove();
+  };
+  v.style.transform = done ? W : 'none'; s.g.style.transform = done ? 'none' : 'translateX(-30%)'; s.g.style.opacity = done ? 1 : .5; // hold the end state until onfinish
+};
+addEventListener('touchend', swipeEnd); addEventListener('touchcancel', swipeEnd);
+
 function render(still) {
   $('#view').classList.toggle('still', !!still); // skip the entrance animation for in-place updates
   $('#view').innerHTML = { home, log, progress, settings }[tab]();
@@ -548,7 +608,7 @@ const syncStat = () => {
 const exI = t => +t.closest('.ex').dataset.i;
 const A = {
   tab(t) { tab = t.dataset.tab; sp = ''; render(); scrollTo(0, 0); },
-  sp(t) { sp = t.dataset.p; render(); scrollTo(0, 0); },
+  sp(t) { go(t.dataset.p, !t.dataset.p); },
   new() {
     const s = { id: uid('s'), app: true, date: ymd(), start: hm(), end: '', location: topGym(), with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
     DB.sessions.push(s); cur = s; dirty = true; wiz = 0; renderWiz(); showEd();

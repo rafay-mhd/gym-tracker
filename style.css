@@ -8,12 +8,15 @@ input,textarea{-webkit-user-select:text;user-select:text}
 button,input,textarea{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;transition:transform .15s var(--ease),background .2s,border-color .2s,color .2s}
 button:active{transform:scale(.96)}
-button>svg,.grip>svg,.ck>svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button>svg,.grip>svg,.ck>svg,.ti>svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 small{color:var(--dim);font-size:13px}
 i{font-style:normal}
 
 /* ---------- page ---------- */
-#view{max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 104px)}
+body{overflow-x:clip}
+.ghost{position:fixed;left:0;right:0;z-index:0;pointer-events:none}
+#view{position:relative;z-index:1}
+#view,.ghost{background:var(--bg);min-height:100dvh;max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 104px)}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
 #view:not(.still)>*{animation:rise .5s var(--ease) both}
 #view>:nth-child(2){animation-delay:.04s}#view>:nth-child(3){animation-delay:.08s}#view>:nth-child(4){animation-delay:.12s}
@@ -219,11 +222,22 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .rw b{display:block;font-weight:500}
 .rw small{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48vw}
 .rw>svg{color:var(--mut);width:18px;height:18px}
+.rw .ti+span{flex:1;min-width:0}
 .rw.on .ck{background:var(--fg);box-shadow:none;color:var(--bg)}
 .tgl{width:48px;height:28px;border-radius:14px;background:var(--s3);position:relative;flex:none;transition:background .25s}
 .tgl::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--fg);transition:transform .25s var(--ease)}
 .tgl.on{background:var(--acc)}.tgl.on::after{transform:translateX(20px);background:var(--on)}
-.bk{display:inline-flex;align-items:center;gap:2px;padding:0;margin:0 0 2px -6px;font-size:15px}
+/* list rows highlight when pressed, the way iOS lists do, instead of shrinking */
+.rw:active,.ses:active,.opt:active,.wl:active,.prow button:active{transform:none}
+.rw:is(button):active{background:var(--s3)}
+.ses:active,.opt:active{background:var(--s2)}
+.ti{width:30px;height:30px;border-radius:8px;background:var(--s3);display:grid;place-items:center;flex:none;color:var(--fg)}
+.ti>svg{width:17px;height:17px}
+/* sub-page bar: back on the left, title centred, stays put while the page scrolls */
+.nb{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:calc(-1 * (env(safe-area-inset-top) + 14px)) -18px 16px;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(0,0,0,.78);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.nb b{font-size:17px;font-weight:600}
+.bk{display:inline-flex;align-items:center;justify-self:start;color:var(--acc);font-size:17px;padding:6px 6px 6px 0}
+.bk:active{transform:none;opacity:.5}
 .stp{display:flex;align-items:center;justify-content:space-between}
 .stp b{font-size:17px}
 .xq{margin:0 0 10px}
