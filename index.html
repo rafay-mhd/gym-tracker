@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gym">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Gym Log</title>
+<style>
+:root{--bg:#000;--card:#1c1c1e;--fg:#fff;--dim:#8e8e93;--acc:#30d158}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px -apple-system,system-ui,sans-serif;
+  padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom))}
+h1{font-size:28px;margin:8px 0 16px}
+form{background:var(--card);border-radius:14px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+input{font:inherit;color:var(--fg);background:#2c2c2e;border:0;border-radius:10px;padding:12px;width:100%}
+#ex{grid-column:1/3}
+button.add{grid-column:1/3;background:var(--acc);color:#000;font:600 17px inherit;border:0;border-radius:10px;padding:14px}
+#hint{grid-column:1/3;color:var(--dim);font-size:14px;min-height:18px}
+details{background:var(--card);border-radius:14px;padding:12px;margin-top:12px}
+summary{font-weight:600}
+.ex{margin-top:10px}.ex b{display:block}
+.set{display:flex;justify-content:space-between;align-items:center;color:var(--dim);padding:4px 0}
+.set button{background:none;border:0;color:var(--dim);font-size:20px;padding:4px 10px}
+</style>
+</head>
+<body>
+<h1>Gym Log</h1>
+<form id="f">
+  <input id="ex" list="names" placeholder="Exercise (e.g. Bench Press)" required autocomplete="off">
+  <datalist id="names"></datalist>
+  <input id="w" type="number" inputmode="decimal" step="any" min="0" placeholder="Weight (kg)" required>
+  <input id="r" type="number" inputmode="numeric" step="1" min="1" placeholder="Reps" required>
+  <div id="hint"></div>
+  <button class="add">Add set</button>
+</form>
+<div id="days"></div>
+
+<script>
+const KEY='gym.sets';
+let sets=[];try{sets=JSON.parse(localStorage.getItem(KEY))||[]}catch{}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(sets))}catch{}};
+const $=s=>document.querySelector(s);
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const lastFor=ex=>[...sets].reverse().find(s=>s.ex.toLowerCase()===ex.trim().toLowerCase());
+
+function render(){
+  $('#names').innerHTML=[...new Set(sets.map(s=>s.ex))].map(n=>`<option value="${esc(n)}">`).join('');
+  const dates=[...new Set([today(),...sets.map(s=>s.date)])].sort().reverse();
+  $('#days').innerHTML=dates.map(d=>{
+    const ofDay=sets.filter(s=>s.date===d);
+    const byEx=[...new Set(ofDay.map(s=>s.ex))].map(ex=>`<div class="ex"><b>${esc(ex)}</b>`+
+      ofDay.filter(s=>s.ex===ex).map(s=>`<div class="set"><span>${s.w} kg × ${s.r}</span><button data-del="${s.id}" aria-label="Delete set">✕</button></div>`).join('')+`</div>`).join('');
+    return `<details ${d===today()?'open':''}><summary>${d===today()?'Today':d} · ${ofDay.length} sets</summary>${byEx||'<div class="set">No sets yet</div>'}</details>`;
+  }).join('');
+}
+
+$('#ex').addEventListener('change',e=>{
+  const l=lastFor(e.target.value);
+  $('#hint').textContent=l?`Last: ${l.w} kg × ${l.r} (${l.date})`:'';
+  if(l){$('#w').value=l.w;$('#r').value=l.r}
+});
+$('#f').addEventListener('submit',e=>{
+  e.preventDefault();
+  sets.push({id:Date.now(),date:today(),ex:$('#ex').value.trim(),w:+$('#w').value,r:+$('#r').value});
+  save();render(); // weight/reps stay filled so repeat sets are one tap
+});
+$('#days').addEventListener('click',e=>{
+  const id=e.target.dataset.del;
+  if(id&&confirm('Delete this set?')){sets=sets.filter(s=>s.id!=id);save();render()}
+});
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
