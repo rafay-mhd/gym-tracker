@@ -18,6 +18,7 @@ const I = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   note: '<svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg>',
@@ -25,7 +26,7 @@ const I = {
   grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>',
 };
 
-const BASE = ['Full Body', 'Upper', 'Legs', 'Arms', 'Chest', 'Back', 'Biceps', 'Triceps', 'Shoulders', 'Abs', 'Core'];
+const BASE = ['Arms', 'Chest', 'Back', 'Biceps', 'Triceps', 'Shoulders', 'Abs', 'Core'];
 const MUS = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'forearms', 'abs', 'glutes', 'quads', 'hamstrings', 'calves', 'adductors'];
 const LEG = ['glutes', 'quads', 'hamstrings', 'calves', 'adductors'], ARM = ['biceps', 'triceps', 'forearms'];
 const TAGM = { 'Full Body': MUS, Upper: ['chest', 'back', 'shoulders', ...ARM], Legs: LEG, Arms: ARM, Chest: ['chest'], Back: ['back'], Biceps: ['biceps'], Triceps: ['triceps'], Shoulders: ['shoulders'], Abs: ['abs'], Core: ['abs'] };
@@ -81,6 +82,17 @@ function clean(s) {
   s.date = /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : ymd();
   return s;
 }
+// One-time: turn Upper / Legs / Full Body into routines, filled from the latest session logged under that name.
+function seedRoutines() {
+  if (DB.settings.seeded) return;
+  ['Upper', 'Legs', 'Full Body'].forEach((name, i) => {
+    let t = DB.templates.find(x => x.name === name);
+    if (!t) DB.templates.splice(i, 0, t = { id: uid('t'), name, exIds: [] });
+    const p = DB.sessions.findLast(s => s.tags.includes(name) && s.exercises.length);
+    if (p && !t.exIds.length) t.exIds = [...new Set(p.exercises.map(e => e.exId))];
+  });
+  if (DB.sessions.length) DB.settings.seeded = true;
+}
 function merge(d) {
   let n = 0;
   for (const k of ['exercises', 'templates', 'sessions']) {
@@ -93,7 +105,7 @@ function merge(d) {
   }
   for (const b of d.bw || []) setBw(b.date, num(b.kg));
   for (const s of d.sessions || []) if (s.bodyweight) setBw(s.date, num(s.bodyweight));
-  sortSes(); persist();
+  sortSes(); seedRoutines(); persist();
   return n;
 }
 
@@ -106,14 +118,15 @@ const row = s => `<button class="ses" data-a="open" data-id="${s.id}"><span clas
 const EMPTY = '<p class="empty">No sessions yet. Tap + to log your first one.</p>';
 
 function cal() {
-  const y = calM.getFullYear(), m = calM.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), today = ymd(), by = {};
+  const y = calM.getFullYear(), m = calM.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), today = ymd(), by = {}, ym = `${y}-${pad(m + 1)}`;
+  const days = new Set(DB.sessions.filter(s => s.date.startsWith(ym)).map(s => s.date)).size;
   DB.sessions.forEach(s => by[s.date] = s);
   let c = '<i></i>'.repeat(first);
   for (let d = 1; d <= n; d++) {
     const k = `${y}-${pad(m + 1)}-${pad(d)}`, s = by[k], t = k === today ? ' today' : '';
     c += s ? `<button class="on${t}" data-a="open" data-id="${s.id}" aria-label="${d}, ${esc(title(s))}">${d}</button>` : `<i class="${t}">${d}</i>`;
   }
-  return `<section class="card cal"><div class="calh"><button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous month">${I.back}</button><b>${calM.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next month">${I.chev}</button></div><div class="dow">${'MTWTFSS'.split('').map(d => `<i>${d}</i>`).join('')}</div><div class="days">${c}</div></section>`;
+  return `<section class="card cal"><div class="calh"><div><b>${calM.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b><small>${days} gym ${days === 1 ? 'day' : 'days'}</small></div><div class="calb">${today.startsWith(ym) ? '' : '<button class="chip sm" data-a="calNav" data-d="0">This month</button>'}<button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous month">${I.back}</button><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next month">${I.chev}</button></div></div><div class="dow">${'MTWTFSS'.split('').map(d => `<i>${d}</i>`).join('')}</div><div class="days">${c}</div></section>`;
 }
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
@@ -212,50 +225,74 @@ function render(still) {
 }
 
 /* ---------- session editor ---------- */
-function quick(f) {
-  const n = {};
-  DB.sessions.forEach(s => String(s[f] || '').split(f === 'with' ? /\s*,\s*/ : /$^/).forEach(v => v && (n[v] = (n[v] || 0) + 1)));
-  return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 5).map(v => `<button class="chip sm" data-a="quick" data-f="${f}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
+const WITH = /\s*,\s*/;
+// Gyms / partners from past sessions, most used first; the chosen ones are marked.
+function opts(f) {
+  const n = {}, sel = f === 'with' ? cur.with.split(WITH) : [cur.location];
+  DB.sessions.forEach(s => s !== cur && String(s[f] || '').split(f === 'with' ? WITH : /$^/).forEach(v => v && (n[v] = (n[v] || 0) + 1)));
+  return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 6).map(v => `<button class="opt${sel.includes(v) ? ' on' : ''}" data-a="quick" data-f="${f}" data-v="${esc(v)}"><b>${esc(v)}</b><small>${n[v]}×</small><span class="ck">${I.check}</span></button>`).join('');
 }
-function openSes(s) {
-  cur = s; dirty = false;
-  const ed = $('#ed'); ed.hidden = false;
-  ed.innerHTML = `<div class="edbar"><button class="txt" data-a="delSes">Delete</button><b>${dfmt(s.date)}</b><button class="txt acc" data-a="closeEd">Done</button></div><div class="edbody">
-    <div class="g3"><label>Date<input type="date" data-s="date" value="${s.date}"></label><label>In<input type="time" data-s="start" value="${s.start || ''}"></label><label>Out<input type="time" data-s="end" value="${s.end || ''}"></label></div>
-    <p class="hint" id="outhint"></p>
-    <label>Gym<input data-s="location" value="${esc(s.location)}" placeholder="Where?" autocomplete="off"></label><div class="quick">${quick('location')}</div>
-    <label>With<input data-s="with" value="${esc(s.with)}" placeholder="Training partners" autocomplete="off"></label><div class="quick">${quick('with')}</div>
-    <h3>What are you hitting?</h3><div class="chips" id="tags"></div>
+const setOpts = f => { const o = $('#o-' + f); if (o) o.innerHTML = opts(f); };
+const F = {
+  when: () => `<div class="g3"><label>Date<input type="date" data-s="date" value="${cur.date}"></label><label>In<input type="time" data-s="start" value="${cur.start || ''}"></label><label>Out<input type="time" data-s="end" value="${cur.end || ''}"></label></div>`,
+  where: () => `<label>Gym<input data-s="location" value="${esc(cur.location)}" placeholder="Type a gym" autocomplete="off"></label><div class="opts" id="o-location">${opts('location')}</div>`,
+  who: () => `<label>With<input data-s="with" value="${esc(cur.with)}" placeholder="Names, separated by commas" autocomplete="off"></label><div class="opts" id="o-with">${opts('with')}</div>`,
+  what: () => '<h3>Routines</h3><div class="chips" id="rts"></div><h3>Muscle groups</h3><div class="chips" id="tags"></div>',
+};
+// New sessions are created one question at a time; wiz is the current step, -1 means the full editor.
+const STEPS = [['when', 'When are you training?'], ['where', 'Where are you training?'], ['who', 'Who are you training with?'], ['what', 'What are you hitting?']];
+let wiz = -1;
+function showEd() { const ed = $('#ed'); ed.hidden = false; ed.scrollTop = 0; requestAnimationFrame(() => ed.classList.add('show')); }
+function renderWiz() {
+  const [k, q] = STEPS[wiz];
+  $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="wizBack">${wiz ? 'Back' : 'Cancel'}</button><div class="dots">${STEPS.map((_, i) => `<i class="${i <= wiz ? 'on' : ''}"></i>`).join('')}</div><span></span></div>
+    <div class="edbody wiz"><p class="sub">Step ${wiz + 1} of ${STEPS.length}</p><h1>${q}</h1>${F[k]()}<button class="add acc" data-a="wizNext">${wiz === STEPS.length - 1 ? 'Start logging' : 'Continue'}</button></div>`;
+  renderTags(); $('#ed').scrollTop = 0;
+}
+function openSes(s) { cur = s; dirty = false; wiz = -1; renderEd(); showEd(); }
+function renderEd() {
+  const s = cur;
+  $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="delSes">Delete</button><b id="edt"></b><button class="txt acc" data-a="closeEd">Done</button></div><div class="edbody">
+    <details class="card meta"><summary><span class="mid"><b id="ms1"></b><small id="ms2"></small></span><span class="chip sm">Edit</span></summary>${F.when()}<div style="height:14px"></div>${F.where()}${F.who()}${F.what()}</details>
     <div id="exs"></div><div id="load"></div>
     <button class="add" data-a="addEx">${I.plus}Add exercise</button>
     <h3>Extras</h3>
     <div class="g2"><label>Water<input data-s="water" value="${esc(s.water)}" placeholder="e.g. 2 l"></label><label>Body weight<input data-s="bodyweight" inputmode="decimal" value="${s.bodyweight ? fmt(s.bodyweight) : ''}" placeholder="kg"></label></div>
     <label style="margin-top:14px">Session notes<textarea data-s="note" rows="2">${esc(s.note)}</textarea></label></div>`;
-  renderTags(); renderExs(); outHint();
+  renderTags(); renderExs();
   dragInit($('#exs'), '.ex', o => { cur.exercises = o.map(i => cur.exercises[i]); touch(); renderExs(); });
-  ed.scrollTop = 0; requestAnimationFrame(() => ed.classList.add('show'));
+}
+// One-line summary of the session details shown above the exercises.
+function metaSum() {
+  const a = $('#ms1'); if (!a) return;
+  a.textContent = [title(cur), cur.location].filter(Boolean).join(' · ');
+  $('#ms2').textContent = [dfmt(cur.date), cur.start && cur.start + '–' + (cur.end || plus90(cur.start)), cur.with && 'with ' + cur.with].filter(Boolean).join(' · ');
+  $('#edt').textContent = dfmt(cur.date);
 }
 const touch = () => { dirty = true; save(); };
 const grow = t => { if (!CSS.supports('field-sizing', 'content')) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
-const outHint = () => $('#outhint').textContent = cur.end ? '' : `Out defaults to ${plus90(cur.start || '18:00')}, 1.5 h after you clocked in.`;
 function renderTags() {
-  const on = t => cur.tags.includes(t) ? ' on' : '';
-  $('#tags').innerHTML = BASE.map(t => `<button class="chip${on(t)}" data-a="tag" data-t="${t}">${t}</button>`).join('') + '<span class="brk"></span>' +
-    DB.templates.map(t => `<button class="chip tpl${on(t.name)}" data-a="tag" data-t="${esc(t.name)}">${esc(t.name)}</button>`).join('') +
-    (cur.with ? `<button class="chip${cur.follow ? ' on' : ''}" data-a="follow">Following ${esc(cur.with)}'s schedule</button>` : '') +
-    '<button class="chip ghost" data-a="newTpl">+ New routine</button>' + (DB.templates.length ? '<button class="chip ghost" data-a="tpls">Edit routines</button>' : '');
-  renderLoad();
+  const on = t => cur.tags.includes(t) ? ' on' : '', r = $('#rts');
+  if (r) {
+    r.innerHTML = DB.templates.map(t => `<button class="chip${on(t.name)}" data-a="tag" data-t="${esc(t.name)}">${esc(t.name)}</button>`).join('') +
+      (cur.with ? `<button class="chip${cur.follow ? ' on' : ''}" data-a="follow">Following ${esc(cur.with)}'s schedule</button>` : '') +
+      '<button class="chip ghost" data-a="newTpl">+ New</button>' + (DB.templates.length ? '<button class="chip ghost" data-a="tpls">Edit</button>' : '');
+    $('#tags').innerHTML = BASE.map(t => `<button class="chip${on(t)}" data-a="tag" data-t="${t}">${t}</button>`).join('');
+  }
+  renderLoad(); metaSum();
 }
 function renderLoad() {
-  const base = cur.tags.filter(t => BASE.includes(t)); let h = '';
+  const box = $('#load'), base = cur.tags.filter(t => BASE.includes(t)); let h = '';
+  if (!box) return;
   if (!cur.exercises.length && base.length) {
     const p = DB.sessions.findLast(s => s !== cur && s.exercises.length && base.every(t => s.tags.includes(t)));
     if (p) h = `<button class="add ghost" data-a="loadLast" data-id="${p.id}">Load last ${esc(base.join(' + '))} · ${dfmt(p.date)} · ${p.exercises.length} exercises</button>`;
   }
-  $('#load').innerHTML = h;
+  box.innerHTML = h;
 }
 function renderExs() {
-  $('#exs').innerHTML = cur.exercises.map((e, i) => {
+  const box = $('#exs'); if (!box) return; // not on screen during the step-by-step flow
+  box.innerHTML = cur.exercises.map((e, i) => {
     const x = exById(e.exId) || { name: 'Unknown exercise' }, l = latest(e.exId, cur), b = best(e.exId, cur); let n = 0;
     return `<article class="ex" data-i="${i}"><div class="exh"><span class="grip" data-grip aria-label="Drag to reorder">${I.grip}</span><div class="exn"><b>${esc(x.name)}</b><small>${l ? 'Last done ' + dfmt(l.s.date) : 'First time'}</small></div><button class="icon sm" data-a="rmEx" aria-label="Remove exercise">${I.x}</button></div>` +
       e.sets.map((s, j) => `<div class="set${isPR(s, b) ? ' pr' : ''}" data-si="${j}"><div class="sl"><button class="sn${s.warm ? ' w' : ''}" data-a="warm" aria-label="Toggle warm-up set">${s.warm ? 'W' : ++n}</button><input data-f="w" inputmode="decimal" value="${s.w ? fmt(s.w) : ''}" placeholder="0" aria-label="Weight"><i>${x.bw ? '+kg' : 'kg'}</i><em>×</em><input data-f="r" inputmode="numeric" value="${s.r || ''}" placeholder="0" aria-label="Reps"><span class="prb">PR</span><span class="sp"></span><button class="mini" data-a="setNote" aria-label="Set note">${I.note}</button><button class="mini" data-a="rmSet" aria-label="Remove set">${I.minus}</button></div>${s.note ? `<input class="snote" data-f="note" value="${esc(s.note)}" placeholder="Set note">` : ''}</div>`).join('') +
@@ -269,8 +306,8 @@ $('#ed').addEventListener('input', e => {
   if (t.tagName === 'TEXTAREA') grow(t);
   if (d.s) {
     cur[d.s] = d.s === 'bodyweight' ? (num(t.value) || null) : t.value;
-    if (d.s === 'with') renderTags();
-    if (d.s === 'start' || d.s === 'end') outHint();
+    if (d.s === 'with' || d.s === 'location') setOpts(d.s);
+    if (d.s === 'with') renderTags(); else metaSum();
   } else if (d.e) cur.exercises[+ex.dataset.i][d.e] = t.value;
   else if (d.f) {
     const st = t.closest('.set'), x = cur.exercises[+ex.dataset.i], set = x.sets[+st.dataset.si];
@@ -319,6 +356,22 @@ function sheet(html, cls = '') {
 function closeSheet(w) { w.classList.remove('show'); setTimeout(() => w.remove(), 400); w.onclose?.(); }
 function refresh() { $$('.sheet').forEach(s => s.redraw?.()); if (cur) { renderTags(); renderExs(); } else render(); }
 
+function ask(msg, ok = 'OK', danger) {
+  return new Promise(res => {
+    const w = document.createElement('div'); w.className = 'dlg';
+    w.innerHTML = `<div class="bd"></div><div class="box" role="alertdialog"><p>${esc(msg)}</p><div class="g2"><button class="add ghost" data-v="">Cancel</button><button class="add ${danger ? 'danger' : 'acc'}" data-v="1">${esc(ok)}</button></div></div>`;
+    document.body.append(w); requestAnimationFrame(() => w.classList.add('show'));
+    w.onclick = e => {
+      const b = e.target.closest('[data-v]'); if (!b && !e.target.classList.contains('bd')) return;
+      w.classList.remove('show'); setTimeout(() => w.remove(), 300); res(!!b?.dataset.v);
+    };
+  });
+}
+function trashCur() {
+  DB.sessions = DB.sessions.filter(x => x !== cur);
+  if (cur.exercises.length || cur.tags.length || cur.note) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
+  dirty = true; closeEd(); // closeEd queues the calendar event removal
+}
 let pickCb;
 function picker(cb, has) {
   pickCb = cb;
@@ -411,16 +464,16 @@ const A = {
   tab(t) { tab = t.dataset.tab; render(); scrollTo(0, 0); },
   new() {
     const s = { id: uid('s'), app: true, date: ymd(), start: hm(), end: '', location: DB.sessions.at(-1)?.location || '', with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
-    DB.sessions.push(s); openSes(s); dirty = true;
+    DB.sessions.push(s); cur = s; dirty = true; wiz = 0; renderWiz(); showEd();
+  },
+  wizNext() { if (++wiz < STEPS.length) return renderWiz(); wiz = -1; renderEd(); $('#ed').scrollTop = 0; },
+  wizBack() {
+    if (wiz > 0) { wiz--; return renderWiz(); }
+    cur.exercises = []; cur.tags = []; cur.note = ''; dirty = false; closeEd(); // cancel: nothing is kept or synced
   },
   open(t) { openSes(DB.sessions.find(s => s.id === t.dataset.id)); },
   closeEd, closeSheet(t) { closeSheet(t.closest('.sheet')); },
-  delSes() {
-    if (!confirm('Delete this session? You can restore it from Settings for 30 days.')) return;
-    DB.sessions = DB.sessions.filter(x => x !== cur);
-    if (cur.exercises.length || cur.tags.length || cur.note) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
-    dirty = true; closeEd(); // closeEd queues the calendar event removal
-  },
+  async delSes() { if (await ask('Delete this session? You can restore it from Settings for 30 days.', 'Delete', true)) trashCur(); },
   trash() {
     purge();
     const w = sheet('<h3>Deleted sessions</h3><p class="hint">Kept for 30 days after deletion, then removed for good.</p><div class="tl"></div><button class="add acc" data-a="closeSheet">Done</button>');
@@ -432,11 +485,13 @@ const A = {
     DB.sessions.push(s); sortSes(); if (s.app) enqueue(s.id); // puts the calendar event back
     persist(); flush(); t.closest('.sheet').redraw(); render(); toast('Session restored');
   },
-  calNav(t) { calM.setMonth(calM.getMonth() + +t.dataset.d); $('.cal').outerHTML = cal(); },
+  calNav(t) { const d = +t.dataset.d, n = new Date(); if (d) calM.setMonth(calM.getMonth() + d); else calM.setFullYear(n.getFullYear(), n.getMonth(), 1); $('.cal').outerHTML = cal(); },
   quick(t) {
-    const f = t.dataset.f, v = t.dataset.v;
-    if (f === 'with') { const l = cur.with.split(/\s*,\s*/).filter(Boolean); cur.with = (l.includes(v) ? l.filter(x => x !== v) : [...l, v]).join(', '); } else cur[f] = v;
-    $(`[data-s="${f}"]`).value = cur[f]; touch(); renderTags();
+    const f = t.dataset.f, v = t.dataset.v, inp = $(`#ed [data-s="${f}"]`);
+    if (f === 'with') { const l = cur.with.split(WITH).filter(Boolean); cur.with = (l.includes(v) ? l.filter(x => x !== v) : [...l, v]).join(', '); }
+    else cur[f] = cur[f] === v ? '' : v;
+    if (inp) inp.value = cur[f];
+    touch(); setOpts(f); renderTags();
   },
   tag(t) {
     const n = t.dataset.t, on = !cur.tags.includes(n), tp = DB.templates.find(x => x.name === n);
@@ -447,7 +502,7 @@ const A = {
   follow() { cur.follow = !cur.follow; touch(); renderTags(); },
   loadLast(t) { const seen = new Set(); cur.exercises = DB.sessions.find(s => s.id === t.dataset.id).exercises.filter(e => !seen.has(e.exId) && seen.add(e.exId)).map(e => entry(e.exId, cur)); touch(); renderExs(); },
   addEx() { picker(id => { cur.exercises.push(entry(id, cur)); touch(); renderExs(); }, cur.exercises.map(e => e.exId)); },
-  rmEx(t) { const i = exI(t); if (!confirm(`Remove ${exById(cur.exercises[i].exId)?.name || 'this exercise'} from this session?`)) return; cur.exercises.splice(i, 1); touch(); renderExs(); },
+  async rmEx(t) { const i = exI(t); if (!await ask(`Remove ${exById(cur.exercises[i].exId)?.name || 'this exercise'} from this session?`, 'Remove', true)) return; cur.exercises.splice(i, 1); touch(); renderExs(); },
   addSet(t) { const s = cur.exercises[exI(t)].sets; s.push({ ...(s.at(-1) || { w: 0, r: 0 }), note: '', warm: false }); touch(); renderExs(); },
   rmSet(t) { cur.exercises[exI(t)].sets.splice(+t.closest('.set').dataset.si, 1); touch(); renderExs(); },
   warm(t) { const s = cur.exercises[exI(t)].sets[+t.closest('.set').dataset.si]; s.warm = !s.warm; touch(); renderExs(); },
@@ -465,7 +520,7 @@ const A = {
   tplOpen(t) { closeSheet(t.closest('.sheet')); tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
   tplAdd(t) { const w = t.closest('.sheet'); picker(id => { w.t.exIds.push(id); save(); w.redraw(); }, w.t.exIds); },
   tplRm(t) { const w = t.closest('.sheet'); w.t.exIds.splice(+t.closest('.trow').dataset.i, 1); save(); w.redraw(); },
-  tplDel(t) { const w = t.closest('.sheet'); if (!confirm('Delete this routine? Logged sessions keep their data.')) return; w.gone = true; closeSheet(w); },
+  async tplDel(t) { const w = t.closest('.sheet'); if (!await ask('Delete this routine? Logged sessions keep their data.', 'Delete', true)) return; w.gone = true; closeSheet(w); },
   mus(t) { selM = selM === t.dataset.m ? null : t.dataset.m; render(true); },
   metric(t) { metric = t.dataset.k; render(true); },
   bw() {
@@ -481,7 +536,7 @@ const A = {
   },
   async restore() {
     if (!DB.settings.url) return toast('Paste the script URL first');
-    if (!confirm('Replace everything on this phone with the Drive backup?')) return;
+    if (!await ask('Replace everything on this phone with the Drive backup?', 'Replace', true)) return;
     try {
       const j = await post({ action: 'restore' }); if (!j.backup) throw new Error('No backup found');
       DB = { ...blank(), ...j.backup, settings: DB.settings, queue: [] }; DB.sessions.forEach(clean); sortSes(); persist(); render(); toast('Restored');
@@ -499,7 +554,7 @@ document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]
 document.addEventListener('gesturestart', e => e.preventDefault());
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
-applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); render(); flush();
+applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); seedRoutines(); render(); flush();
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker; let had = !!sw.controller, upT;
   sw.register('sw.js').catch(() => { });

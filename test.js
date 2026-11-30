@@ -31,15 +31,24 @@ const bad = DB.sessions.find(s => s.id === 'bad');
 assert.deepEqual(bad.exercises[0].sets[0], { w: 12.5, r: 8, note: '', warm: false });  // coerced
 DB.sessions = DB.sessions.filter(s => s !== bad);
 assert.equal(DB.bw.at(-1).kg, 80);
+// Upper / Legs / Full Body become routines, filled from the latest session with that name (once).
+assert.deepEqual(DB.templates.map(x => x.name), ['Upper', 'Legs', 'Full Body', 'Upper 2']);
+const U2 = DB.templates[3];
+assert.deepEqual(DB.templates[1].exIds, ['dips']); assert.deepEqual(DB.templates[0].exIds, []);
+DB.templates.splice(1, 1); seedRoutines(); assert.equal(DB.templates.length, 3);   // a deleted default stays deleted
 
 // New Upper 2 session: template list is used (dips is back), values come from the LATEST time each was done.
-A.new(); const s = cur; s.date = '2026-11-30';
+A.new(); assert.equal(wiz, 0); const s = cur; s.date = '2026-11-30';
+A.quick({ dataset: { f: 'location', v: 'Other' } }); A.quick({ dataset: { f: 'with', v: 'Max' } }); A.quick({ dataset: { f: 'with', v: 'Izy' } }); A.quick({ dataset: { f: 'with', v: 'Max' } });
+assert.ok(s.location === 'Other' && s.with === 'Izy');
+A.wizNext(); A.wizNext(); A.wizNext();
 A.tag({ dataset: { t: 'Upper 2' } });
 assert.deepEqual(s.exercises.map(e => e.exId), ['dips', 'row']);
 assert.deepEqual(s.exercises[0].sets.map(x => x.w), [10, 12.5]);          // from the leg day, not the older upper day
 assert.equal(s.exercises[0].note, 'n-dips-10');
 assert.equal(s.exercises[1].sets[0].w, 60);
-assert.deepEqual(DB.templates[0].exIds, ['dips', 'row']);                  // template untouched
+assert.deepEqual(U2.exIds, ['dips', 'row']);                              // template untouched
+A.wizNext(); assert.equal(wiz, -1);                                        // last step opens the full editor
 
 // PRs: compared with earlier sessions only.
 const b = best('dips', s);
@@ -56,13 +65,13 @@ assert.ok(ev.description.includes('Dips: 10×8, 12,5×6'));
 
 // Removing an exercise in the session does not edit the routine; closing keeps the session.
 s.exercises.splice(0, 1); closeEd();
-assert.ok(DB.sessions.includes(s) && DB.templates[0].exIds.length === 2);
+assert.ok(DB.sessions.includes(s) && U2.exIds.length === 2);
 // An untouched new session is discarded on close.
 A.new(); const empty = cur; closeEd(); assert.ok(!DB.sessions.includes(empty));
+A.new(); const cancelled = cur; A.tag({ dataset: { t: 'Upper 2' } }); A.wizBack(); assert.ok(!DB.sessions.includes(cancelled) && !DB.queue.length); // Cancel on step 1
 
 // Deleting moves a session to the 30-day bin; restore brings it back; old entries are purged.
-global.confirm = () => true;
-openSes(s); A.delSes();
+openSes(s); trashCur();
 assert.ok(!DB.sessions.includes(s) && DB.trash.includes(s) && cur === null);
 A.untrash({ dataset: { id: s.id }, closest: () => ({ redraw() { } }) });
 assert.ok(DB.sessions.includes(s) && !DB.trash.length && !('deletedAt' in s));
