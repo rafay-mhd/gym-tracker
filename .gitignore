@@ -1,0 +1,6 @@
+# Personal notes and workout history stay off the public repo
+private/
+*.txt
+initial prompt.md
+.claude/
+.DS_Store
