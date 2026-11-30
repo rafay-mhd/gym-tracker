@@ -89,6 +89,9 @@ calV = 'y'; assert.ok(cal().includes('<b>2026</b>') && cal().includes('4 gym day
 A.calMonth({ dataset: { m: '1' } }); assert.ok(calV === 'm' && cal().includes('February 2026') && cal().includes('0 gym days'));
 A.calNav({ dataset: { d: '-1' } }); assert.ok(cal().includes('January 2026') && cal().includes('This month')); calV = 'm';
 
+// Style classes must not collide: the sliding page layer once shared the name of the dashed buttons and broke them all.
+{ const css = fs.readFileSync('style.css', 'utf8'); assert.ok(!/(^|[\s,}])\.ghost\{/.test(css) && css.includes('.add.ghost{') && css.includes('.chip.ghost{')); }
+
 // Change requests are stored locally and flagged for the next backup.
 const q0 = document.querySelector;
 document.querySelector = () => ({ value: '  drag is broken  ', classList: { toggle() { }, add() { }, remove() { } }, set innerHTML(v) { }, set oninput(v) { }, set onchange(v) { }, textContent: '' });

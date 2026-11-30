@@ -36,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.11.30-12'; // shown in Settings > About; bump with each release
+const VERSION = '2026.11.30-13'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -297,7 +297,7 @@ const NAV = { duration: 540, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'both' }
 let rootY = 0, swipe = null, moving = false;
 function ghost(top) {
   const g = $('#view').cloneNode(true);
-  g.removeAttribute('id'); g.className = 'ghost'; g.style.top = -scrollY + 'px'; if (top) g.style.zIndex = 2;
+  g.removeAttribute('id'); g.className = 'pgl'; g.style.top = -scrollY + 'px'; if (top) g.style.zIndex = 2;
   const nb = $('.nb', g); if (nb) nb.style.cssText = `position:relative;top:${scrollY}px`; // keep the stuck title bar where it was
   document.body.append(g);
   return g;
@@ -330,7 +330,7 @@ addEventListener('touchmove', e => {
     if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return swipe = null; // it is a scroll
     if (dx < 10) return;
     const g = swipe.g = document.createElement('main'); // the Settings list, shown underneath
-    g.className = 'ghost'; g.innerHTML = SP[''](DB.settings); g.style.top = -rootY + 'px';
+    g.className = 'pgl'; g.innerHTML = SP[''](DB.settings); g.style.top = -rootY + 'px';
     $(`[data-p="${sp}"]`, g)?.classList.add('hit'); document.body.append(g);
     moving = true; document.body.classList.add('moving'); v.classList.add('edge'); swipe.t = $('.nb b', v); swipe.b = $('.bk', v);
   }

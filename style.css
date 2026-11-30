@@ -14,9 +14,10 @@ i{font-style:normal}
 
 /* ---------- page ---------- */
 body{overflow-x:clip}
-.ghost{position:fixed;left:0;right:0;z-index:0;pointer-events:none}
+/* .pgl = page layer used while Settings pages slide (must not share a name with the dashed .ghost buttons) */
+.pgl{position:fixed;left:0;right:0;z-index:0;pointer-events:none}
 #view{position:relative;z-index:1}
-#view,.ghost{background:var(--bg);min-height:100dvh;max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 104px)}
+#view,.pgl{background:var(--bg);min-height:100dvh;max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 104px)}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
 #view:not(.still)>*{animation:rise .5s var(--ease) both}
 #view>:nth-child(2){animation-delay:.04s}#view>:nth-child(3){animation-delay:.08s}#view>:nth-child(4){animation-delay:.12s}
@@ -236,7 +237,7 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .moving nav,.moving .nb{-webkit-backdrop-filter:none;backdrop-filter:none}
 .moving nav{background:rgba(24,24,27,.97)}
 .moving .nb{background:var(--bg)}
-.moving #view,.moving .ghost{will-change:transform,opacity}
+.moving #view,.moving .pgl{will-change:transform,opacity}
 .edge{box-shadow:-1px 0 0 var(--line),-30px 0 60px rgba(0,0,0,.55)}
 .ver{text-align:center;color:var(--mut);font-size:12px;margin:24px 0 0}
 .seg button:active,.icon.sm:active{transform:none}
