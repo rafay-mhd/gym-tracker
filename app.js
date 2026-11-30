@@ -27,7 +27,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.11.30-8'; // shown in Settings > About; bump with each release
+const VERSION = '2026.11.30-9'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -118,22 +118,37 @@ function merge(d) {
 
 /* ---------- views ---------- */
 let tab = 'home', cur = null, dirty = false, selM = null, metric = DB.settings.metric || 'w', sp = '';
-const calM = new Date(); calM.setDate(1);
+const calD = new Date(); let calV = ['w', 'm', 'y'].includes(DB.settings.calv) ? DB.settings.calv : 'm'; // calendar anchor day and view
 const title = s => s.tags.join(' · ') || 'Workout';
 const head = (t, sub, plus = true) => `<header><div><p class="sub">${esc(sub)}</p><h1>${t}</h1></div>${plus ? `<button class="icon acc" data-a="new" aria-label="New session">${I.plus}</button>` : ''}</header>`;
 const row = s => `<button class="ses" data-a="open" data-id="${s.id}"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${esc([s.location, s.with && 'with ' + s.with, s.exercises.length + ' exercises'].filter(Boolean).join(' · '))}</small></span>${I.chev}</button>`;
 const EMPTY = '<p class="empty">No sessions yet. Tap + to log your first one.</p>';
 
+// Home calendar: week, month or year, each with its own gym-day count.
 function cal() {
-  const y = calM.getFullYear(), m = calM.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), today = ymd(), by = {}, ym = `${y}-${pad(m + 1)}`;
-  const days = new Set(DB.sessions.filter(s => s.date.startsWith(ym)).map(s => s.date)).size;
+  const today = ymd(), by = {}, y = calD.getFullYear(), m = calD.getMonth(), mon3 = d => d.toLocaleDateString('en-GB', { month: 'short' });
   DB.sessions.forEach(s => by[s.date] = s);
-  let c = '<i></i>'.repeat(first);
-  for (let d = 1; d <= n; d++) {
-    const k = `${y}-${pad(m + 1)}-${pad(d)}`, s = by[k], t = k === today ? ' today' : '';
-    c += s ? `<button class="on${t}" data-a="open" data-id="${s.id}" aria-label="${d}, ${esc(title(s))}">${d}</button>` : `<i class="${t}">${d}</i>`;
+  const cell = (k, d) => by[k] ? `<button class="on${k === today ? ' today' : ''}" data-a="open" data-id="${by[k].id}" aria-label="${d}, ${esc(title(by[k]))}">${d}</button>` : `<i class="${k === today ? 'today' : ''}">${d}</i>`;
+  const dow = `<div class="dow">${'MTWTFSS'.split('').map(d => `<i>${d}</i>`).join('')}</div>`;
+  let ttl, from, to, grid;
+  if (calV === 'w') {
+    const ds = range(0, 6).map(i => new Date(y, m, calD.getDate() - (calD.getDay() + 6) % 7 + i)), a = ds[0], z = ds[6];
+    from = ymd(a); to = ymd(z);
+    ttl = `${a.getDate()}${a.getMonth() !== z.getMonth() ? ' ' + mon3(a) : ''} – ${z.getDate()} ${mon3(z)} ${z.getFullYear()}`;
+    grid = dow + `<div class="days">${ds.map(d => cell(ymd(d), d.getDate())).join('')}</div>` +
+      DB.sessions.filter(s => s.date >= from && s.date <= to).map(s => `<button class="wl" data-a="open" data-id="${s.id}"><b>${day(s.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</b><span>${esc([title(s), s.location].filter(Boolean).join(' · '))}</span></button>`).join('');
+  } else if (calV === 'y') {
+    from = y + '-01-01'; to = y + '-12-31'; ttl = String(y);
+    const n = range(0, 11).map(i => new Set(DB.sessions.filter(s => s.date.startsWith(`${y}-${pad(i + 1)}`)).map(s => s.date)).size), max = Math.max(1, ...n);
+    grid = `<div class="yr">${n.map((c, i) => `<button class="mt${c / max > .55 ? ' hi' : ''}" style="--o:${(c / max).toFixed(2)}" data-a="calMonth" data-m="${i}" aria-label="${mon3(new Date(y, i, 1))}: ${c} gym days"><small>${mon3(new Date(y, i, 1))}</small><b>${c}</b></button>`).join('')}</div>`;
+  } else {
+    const ym = `${y}-${pad(m + 1)}`, first = (new Date(y, m, 1).getDay() + 6) % 7, last = new Date(y, m + 1, 0).getDate();
+    from = ym + '-01'; to = ym + '-31'; ttl = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    grid = dow + `<div class="days">${'<i></i>'.repeat(first)}${range(1, last).map(d => cell(`${ym}-${pad(d)}`, d)).join('')}</div>`;
   }
-  return `<section class="card cal"><div class="calh"><div><b>${calM.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b><small>${days} gym ${days === 1 ? 'day' : 'days'}</small></div><div class="calb">${today.startsWith(ym) ? '' : '<button class="chip sm" data-a="calNav" data-d="0">This month</button>'}<button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous month">${I.back}</button><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next month">${I.chev}</button></div></div><div class="dow">${'MTWTFSS'.split('').map(d => `<i>${d}</i>`).join('')}</div><div class="days">${c}</div></section>`;
+  const days = new Set(DB.sessions.filter(s => s.date >= from && s.date <= to).map(s => s.date)).size, name = { w: 'week', m: 'month', y: 'year' }[calV];
+  return `<section class="card cal"><div class="seg">${[['w', 'Week'], ['m', 'Month'], ['y', 'Year']].map(([k, l]) => `<button class="${calV === k ? 'on' : ''}" data-a="calView" data-k="${k}">${l}</button>`).join('')}</div>
+    <div class="calh"><div><b>${ttl}</b><small>${days} gym ${days === 1 ? 'day' : 'days'}</small></div><div class="calb">${today >= from && today <= to ? '' : `<button class="chip sm" data-a="calNav" data-d="0">This ${name}</button>`}<button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous ${name}">${I.back}</button><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next ${name}">${I.chev}</button></div></div>${grid}</section>`;
 }
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
@@ -568,7 +583,16 @@ const A = {
     DB.sessions.push(s); sortSes(); if (s.app) enqueue(s.id); // puts the calendar event back
     persist(); flush(); t.closest('.sheet').redraw(); render(); toast('Session restored');
   },
-  calNav(t) { const d = +t.dataset.d, n = new Date(); if (d) calM.setMonth(calM.getMonth() + d); else calM.setFullYear(n.getFullYear(), n.getMonth(), 1); $('.cal').outerHTML = cal(); },
+  calNav(t) {
+    const d = +t.dataset.d;
+    if (!d) calD.setTime(Date.now());
+    else if (calV === 'w') calD.setDate(calD.getDate() + 7 * d);
+    else if (calV === 'y') calD.setFullYear(calD.getFullYear() + d, 0, 1);
+    else calD.setMonth(calD.getMonth() + d, 1);
+    $('.cal').outerHTML = cal();
+  },
+  calView(t) { calV = DB.settings.calv = t.dataset.k; save(); $('.cal').outerHTML = cal(); },
+  calMonth(t) { calV = 'm'; calD.setMonth(+t.dataset.m, 1); $('.cal').outerHTML = cal(); }, // tap a month in the year view
   quick(t) {
     const f = t.dataset.f, v = t.dataset.v, inp = $(`#ed [data-s="${f}"]`);
     if (f === 'with') { const l = cur.with.split(WITH).filter(Boolean); cur.with = (l.includes(v) ? l.filter(x => x !== v) : [...l, v]).join(', '); }

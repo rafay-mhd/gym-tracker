@@ -81,7 +81,15 @@ assert.ok(DB.sessions.includes(s) && !DB.trash.length && !('deletedAt' in s));
 DB.trash.push({ id: 'old', deletedAt: Date.now() - 31 * 864e5 }, { id: 'recent', deletedAt: Date.now() - 29 * 864e5 }); purge();
 assert.deepEqual(DB.trash.map(x => x.id), ['recent']); DB.trash = [];
 
-// Notes for Claude are stored locally and flagged for the next backup.
+// Home calendar: week / month / year views, each with a gym-day count.
+calD.setFullYear(2026, 10, 30);
+calV = 'm'; assert.ok(cal().includes('November 2026') && cal().includes('4 gym days'));
+calV = 'w'; assert.ok(cal().includes('30 Nov – 6 Dec 2026') && cal().includes('1 gym day<'));
+calV = 'y'; assert.ok(cal().includes('<b>2026</b>') && cal().includes('4 gym days') && cal().includes('Nov: 4 gym days'));
+A.calMonth({ dataset: { m: '1' } }); assert.ok(calV === 'm' && cal().includes('February 2026') && cal().includes('0 gym days'));
+A.calNav({ dataset: { d: '-1' } }); assert.ok(cal().includes('January 2026') && cal().includes('This month')); calV = 'm';
+
+// Change requests are stored locally and flagged for the next backup.
 const q0 = document.querySelector;
 document.querySelector = () => ({ value: '  drag is broken  ', classList: { toggle() { }, add() { }, remove() { } }, set innerHTML(v) { }, set oninput(v) { }, set onchange(v) { }, textContent: '' });
 A.rqAdd(); assert.ok(DB.requests.length === 1 && DB.requests[0].text === 'drag is broken' && DB.settings.unsynced);
