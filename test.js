@@ -97,8 +97,12 @@ sp = 'requests'; assert.ok(settings().includes('drag is broken') && !/claude|(?<
 document.querySelector = q0;
 
 // Progress series and every view render without throwing.
-metric = 'w'; assert.deepEqual(series('dips').pts.map(p => p.y), [5, 12.5]);
-metric = '1rm'; assert.equal(series('row').pts[0].y, 60 * (1 + 7 / 30));  // warm-up ignored
+assert.deepEqual(series('dips', 'w').pts.map(p => p.y), [5, 12.5]);
+assert.equal(series('row', '1rm').pts[0].y, 60 * (1 + 7 / 30));            // warm-up ignored
+// The chart toggle is per exercise: switching Row to Est. 1RM leaves Dips on top weight.
+DB.settings.metrics = { row: '1rm' };
+assert.ok(exCard(exById('row')).includes('class="on" data-a="metric" data-id="row" data-k="1rm"') && exCard(exById('dips')).includes('class="on" data-a="metric" data-id="dips" data-k="w"'));
+selM = 'back'; assert.ok(!progress().includes('Tap a muscle'));
 for (const t of ['home', 'log', 'progress', 'settings']) { tab = t; render(); }
 for (const k of Object.keys(SP)) { sp = k; render(); }                     // every settings page renders
 sp = 'data'; assert.ok(settings().includes('Deleted sessions') && !home().includes('data-a="settings"'));

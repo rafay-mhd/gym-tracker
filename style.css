@@ -39,7 +39,7 @@ h3{font-size:17px;font-weight:650;margin:24px 2px 10px}
 .empty.sm{padding:14px 0 4px;font-size:14px}
 
 /* calendar */
-.calh{display:flex;justify-content:space-between;align-items:center;margin:-4px -6px 10px 2px}
+.calh{display:flex;justify-content:space-between;align-items:center;margin:0 -6px 14px 2px}
 .calh b,.calh small{display:block}
 .calb{display:flex;align-items:center;gap:2px}
 .calb .chip{margin-right:4px}
@@ -49,15 +49,15 @@ h3{font-size:17px;font-weight:650;margin:24px 2px 10px}
 .days .on{background:var(--acc);color:var(--on);font-weight:700}
 .days .today:not(.on){box-shadow:inset 0 0 0 1.5px var(--mut);color:var(--fg)}
 
-.cal .seg{display:flex;margin-bottom:14px}
+.card.cal .seg{display:flex;margin:0 0 18px}
 .cal .seg button{flex:1;text-align:center}
 .yr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .mt{position:relative;border-radius:14px;background:var(--s2);padding:10px 0 9px;text-align:center;overflow:hidden}
 .mt::before{content:"";position:absolute;inset:0;background:var(--acc);opacity:calc(var(--o) * .92)}
 .mt>*{position:relative;display:block}
 .mt b{font-size:20px;font-variant-numeric:tabular-nums}
-.mt small{font-size:11px;text-transform:uppercase;letter-spacing:.06em}
-.mt.hi,.mt.hi small{color:var(--on)}
+.mt small{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:inherit;opacity:.7}
+.mt.hi{color:var(--on)}
 .wl{display:flex;gap:10px;width:100%;padding:10px 2px 2px;margin-top:8px;border-top:1px solid var(--line);font-size:14px}
 .wl b{width:56px;flex:none;color:var(--dim);font-weight:500}
 .wl span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -229,7 +229,18 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .tgl.on{background:var(--acc)}.tgl.on::after{transform:translateX(20px);background:var(--on)}
 /* list rows highlight when pressed, the way iOS lists do, instead of shrinking */
 .rw:active,.ses:active,.opt:active,.wl:active,.prow button:active{transform:none}
-.rw:is(button):active{background:var(--s3)}
+.rw{transition:background .45s ease-out}
+.rw.hit,.rw:is(button):active{background:var(--s3)}
+.rw:is(button):active{transition:none}
+/* while a settings page is sliding: no live blur (it costs frames), and an edge on the page on top */
+.moving nav,.moving .nb{-webkit-backdrop-filter:none;backdrop-filter:none}
+.moving nav{background:rgba(24,24,27,.97)}
+.moving .nb{background:var(--bg)}
+.moving #view,.moving .ghost{will-change:transform,opacity}
+.edge{box-shadow:-1px 0 0 var(--line),-30px 0 60px rgba(0,0,0,.55)}
+.ver{text-align:center;color:var(--mut);font-size:12px;margin:24px 0 0}
+.seg.sm{margin:12px 0 0}
+.seg.sm button{padding:5px 11px;font-size:12px}
 .ses:active,.opt:active{background:var(--s2)}
 .ti{width:30px;height:30px;border-radius:8px;background:var(--s3);display:grid;place-items:center;flex:none;color:var(--fg)}
 .ti>svg{width:17px;height:17px}
