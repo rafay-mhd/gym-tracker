@@ -498,4 +498,11 @@ document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
 applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); render(); flush();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker; let had = !!sw.controller, upT;
+  sw.register('sw.js').catch(() => { });
+  // A newer version arrived in the background: reload, unless a session or sheet is open (then it applies on the next open).
+  const fresh = () => { clearTimeout(upT); upT = setTimeout(() => { if (!cur && !$('.sheet')) { persist(); location.reload(); } }, 1500); };
+  sw.addEventListener('message', e => e.data === 'updated' && fresh());
+  sw.addEventListener('controllerchange', () => { if (had) fresh(); had = true; });
+}
