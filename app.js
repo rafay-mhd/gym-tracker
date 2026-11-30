@@ -36,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.11.30-11'; // shown in Settings > About; bump with each release
+const VERSION = '2026.11.30-12'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -134,7 +134,8 @@ const row = s => `<button class="ses" data-a="open" data-id="${s.id}"><span clas
 const EMPTY = '<p class="empty">No sessions yet</p>';
 
 // Home calendar: week, month or year, each with its own gym-day count.
-function cal() {
+const cal = () => `<section class="card cal">${calIn()}</section>`;
+function calIn() {
   const today = ymd(), by = {}, y = calD.getFullYear(), m = calD.getMonth(), mon3 = d => d.toLocaleDateString('en-GB', { month: 'short' });
   DB.sessions.forEach(s => by[s.date] = s);
   const cell = (k, d) => by[k] ? `<button class="on${k === today ? ' today' : ''}" data-a="open" data-id="${by[k].id}" aria-label="${d}, ${esc(title(by[k]))}">${d}</button>` : `<i class="${k === today ? 'today' : ''}">${d}</i>`;
@@ -156,8 +157,8 @@ function cal() {
     grid = dow + `<div class="days">${'<i></i>'.repeat(first)}${range(1, last).map(d => cell(`${ym}-${pad(d)}`, d)).join('')}</div>`;
   }
   const days = new Set(DB.sessions.filter(s => s.date >= from && s.date <= to).map(s => s.date)).size, name = { w: 'week', m: 'month', y: 'year' }[calV];
-  return `<section class="card cal"><div class="seg">${[['w', 'Week'], ['m', 'Month'], ['y', 'Year']].map(([k, l]) => `<button class="${calV === k ? 'on' : ''}" data-a="calView" data-k="${k}">${l}</button>`).join('')}</div>
-    <div class="calh"><div><b>${ttl}</b><small>${days} gym ${days === 1 ? 'day' : 'days'}</small></div><div class="calb">${today >= from && today <= to ? '' : `<button class="chip sm" data-a="calNav" data-d="0">This ${name}</button>`}<button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous ${name}">${I.back}</button><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next ${name}">${I.chev}</button></div></div>${grid}</section>`;
+  return `<div class="seg">${[['w', 'Week'], ['m', 'Month'], ['y', 'Year']].map(([k, l]) => `<button class="${calV === k ? 'on' : ''}" data-a="calView" data-k="${k}">${l}</button>`).join('')}</div>
+    <div class="calh"><div><b>${ttl}</b><small>${days} gym ${days === 1 ? 'day' : 'days'}</small></div><div class="calb">${today >= from && today <= to ? '' : `<button class="chip sm" data-a="calNav" data-d="0">This ${name}</button>`}<button class="icon sm" data-a="calNav" data-d="-1" aria-label="Previous ${name}">${I.back}</button><button class="icon sm" data-a="calNav" data-d="1" aria-label="Next ${name}">${I.chev}</button></div></div>${grid}`;
 }
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
@@ -667,10 +668,10 @@ const A = {
     else if (calV === 'w') calD.setDate(calD.getDate() + 7 * d);
     else if (calV === 'y') calD.setFullYear(calD.getFullYear() + d, 0, 1);
     else calD.setMonth(calD.getMonth() + d, 1);
-    $('.cal').outerHTML = cal();
+    $('.cal').innerHTML = calIn();
   },
-  calView(t) { calV = DB.settings.calv = t.dataset.k; save(); $('.cal').outerHTML = cal(); },
-  calMonth(t) { calV = 'm'; calD.setMonth(+t.dataset.m, 1); $('.cal').outerHTML = cal(); }, // tap a month in the year view
+  calView(t) { calV = DB.settings.calv = t.dataset.k; save(); $('.cal').innerHTML = calIn(); },
+  calMonth(t) { calV = 'm'; calD.setMonth(+t.dataset.m, 1); $('.cal').innerHTML = calIn(); }, // tap a month in the year view
   quick(t) {
     const f = t.dataset.f, v = t.dataset.v, inp = $(`#ed [data-s="${f}"]`);
     if (f === 'with') { const l = cur.with.split(WITH).filter(Boolean); cur.with = (l.includes(v) ? l.filter(x => x !== v) : [...l, v]).join(', '); }

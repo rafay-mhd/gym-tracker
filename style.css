@@ -239,6 +239,7 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .moving #view,.moving .ghost{will-change:transform,opacity}
 .edge{box-shadow:-1px 0 0 var(--line),-30px 0 60px rgba(0,0,0,.55)}
 .ver{text-align:center;color:var(--mut);font-size:12px;margin:24px 0 0}
+.seg button:active,.icon.sm:active{transform:none}
 .seg.sm{margin:12px 0 0}
 .seg.sm button{padding:5px 11px;font-size:12px}
 .ses:active,.opt:active{background:var(--s2)}
