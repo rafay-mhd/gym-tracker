@@ -60,6 +60,15 @@ assert.ok(DB.sessions.includes(s) && DB.templates[0].exIds.length === 2);
 // An untouched new session is discarded on close.
 A.new(); const empty = cur; closeEd(); assert.ok(!DB.sessions.includes(empty));
 
+// Deleting moves a session to the 30-day bin; restore brings it back; old entries are purged.
+global.confirm = () => true;
+openSes(s); A.delSes();
+assert.ok(!DB.sessions.includes(s) && DB.trash.includes(s) && cur === null);
+A.untrash({ dataset: { id: s.id }, closest: () => ({ redraw() { } }) });
+assert.ok(DB.sessions.includes(s) && !DB.trash.length && !('deletedAt' in s));
+DB.trash.push({ id: 'old', deletedAt: Date.now() - 31 * 864e5 }, { id: 'recent', deletedAt: Date.now() - 29 * 864e5 }); purge();
+assert.deepEqual(DB.trash.map(x => x.id), ['recent']); DB.trash = [];
+
 // Progress series and every view render without throwing.
 metric = 'w'; assert.deepEqual(series('dips').pts.map(p => p.y), [5, 12.5]);
 metric = '1rm'; assert.equal(series('row').pts[0].y, 60 * (1 + 7 / 30));  // warm-up ignored

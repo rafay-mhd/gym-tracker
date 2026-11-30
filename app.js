@@ -34,7 +34,7 @@ const ACC = ['#d4ff3a', '#ff7a1a', '#4da3ff', '#ff4d6d', '#f2f2f2'];
 
 /* ---------- storage ---------- */
 // shortcut: whole DB in one localStorage key (5 MB cap, roughly 10+ years of logs); move to IndexedDB if an export nears 4 MB.
-const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
+const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], trash: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
 let DB = blank();
 try { DB = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
 let saveT;
@@ -266,7 +266,7 @@ $('#ed').addEventListener('input', e => {
 function closeEd() {
   const s = cur, ed = $('#ed');
   if (!s.exercises.length && !s.tags.length && !s.note) DB.sessions = DB.sessions.filter(x => x !== s); // untouched session: discard
-  else if (s.bodyweight) setBw(s.date, s.bodyweight);
+  else if (s.bodyweight && DB.sessions.includes(s)) setBw(s.date, s.bodyweight);
   if (dirty && s.app) enqueue(s.id);
   cur = null; sortSes(); persist();
   ed.classList.remove('show'); setTimeout(() => { if (!cur) ed.hidden = true; }, 450);
@@ -399,7 +399,23 @@ const A = {
   },
   open(t) { openSes(DB.sessions.find(s => s.id === t.dataset.id)); },
   closeEd, closeSheet(t) { closeSheet(t.closest('.sheet')); },
-  delSes() { if (!confirm('Delete this session? This cannot be undone.')) return; DB.sessions = DB.sessions.filter(x => x !== cur); cur.exercises = []; cur.tags = []; cur.note = ''; dirty = true; closeEd(); },
+  delSes() {
+    if (!confirm('Delete this session? You can restore it from Settings for 30 days.')) return;
+    DB.sessions = DB.sessions.filter(x => x !== cur);
+    if (cur.exercises.length || cur.tags.length || cur.note) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
+    dirty = true; closeEd(); // closeEd queues the calendar event removal
+  },
+  trash() {
+    purge();
+    const w = sheet('<h3>Deleted sessions</h3><p class="hint">Kept for 30 days after deletion, then removed for good.</p><div class="tl"></div><button class="add acc" data-a="closeSheet">Done</button>');
+    (w.redraw = () => $('.tl', w).innerHTML = [...DB.trash].reverse().map(s => `<div class="ses"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${s.exercises.length} exercises · ${Math.max(1, Math.ceil(30 - (Date.now() - s.deletedAt) / 864e5))} days left</small></span><button class="chip sm" data-a="untrash" data-id="${s.id}">Restore</button></div>`).join('') || '<p class="empty">Nothing deleted in the last 30 days.</p>')();
+  },
+  untrash(t) {
+    const s = DB.trash.find(x => x.id === t.dataset.id); if (!s) return;
+    DB.trash = DB.trash.filter(x => x !== s); delete s.deletedAt;
+    DB.sessions.push(s); sortSes(); if (s.app) enqueue(s.id); // puts the calendar event back
+    persist(); flush(); t.closest('.sheet').redraw(); render(); toast('Session restored');
+  },
   calNav(t) { calM.setMonth(calM.getMonth() + +t.dataset.d); $('.cal').outerHTML = cal(); },
   quick(t) {
     const f = t.dataset.f, v = t.dataset.v;
@@ -448,6 +464,7 @@ const A = {
       <div class="g2"><button class="add ghost" data-a="syncNow">Test and back up</button><button class="add ghost" data-a="restore">Restore from Drive</button></div>
       <h3>Accent</h3><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div>
       <h3>Data on this phone</h3><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div>
+      <button class="add ghost" data-a="trash">Deleted sessions</button>
       <button class="add acc" data-a="closeSheet">Done</button>`);
     $('.nm', w).oninput = e => { s.url = e.target.value.trim(); save(); };
     $('[type=file]', w).onchange = async e => {
@@ -479,5 +496,6 @@ document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]
 
 /* ---------- boot ---------- */
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
-applyAccent(); DB.sessions.forEach(clean); sortSes(); render(); flush();
+const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
+applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); render(); flush();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
