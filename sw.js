@@ -22,3 +22,17 @@ self.addEventListener('fetch', e => {
     return hit;
   })());
 });
+// "Check for update" in Settings: re-fetch every file now and say whether anything changed.
+self.addEventListener('message', e => {
+  if (e.data !== 'check') return;
+  e.waitUntil((async () => {
+    const c = await caches.open(C); let changed = false;
+    for (const f of FILES) {
+      const hit = await c.match(f), r = await fetch(f, { cache: 'no-cache' });
+      if (!r.ok) continue;
+      if (!hit || hit.headers.get('etag') !== r.headers.get('etag')) changed = true;
+      await c.put(f, r);
+    }
+    e.source.postMessage(changed ? 'updated' : 'current');
+  })().catch(() => e.source.postMessage('offline')));
+});

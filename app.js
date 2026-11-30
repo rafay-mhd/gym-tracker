@@ -26,6 +26,11 @@ const I = {
   grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>',
 };
 
+const WITH = /\s*,\s*/;
+const VERSION = '2026.11.30-8'; // shown in Settings > About; bump with each release
+const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
+const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
+const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
 const BASE = ['Arms', 'Chest', 'Back', 'Biceps', 'Triceps', 'Shoulders', 'Abs', 'Core'];
 const MUS = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'forearms', 'abs', 'glutes', 'quads', 'hamstrings', 'calves', 'adductors'];
 const LEG = ['glutes', 'quads', 'hamstrings', 'calves', 'adductors'], ARM = ['biceps', 'triceps', 'forearms'];
@@ -34,7 +39,7 @@ const ACC = ['#d4ff3a', '#ff7a1a', '#4da3ff', '#ff4d6d', '#f2f2f2'];
 
 /* ---------- storage ---------- */
 // shortcut: whole DB in one localStorage key (5 MB cap, roughly 10+ years of logs); move to IndexedDB if an export nears 4 MB.
-const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], trash: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
+const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], trash: [], requests: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
 let DB = blank();
 try { DB = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
 let saveT;
@@ -72,14 +77,16 @@ function best(exId, c) {
   }
   return b;
 }
-const isPR = (x, b) => !!b && !x.warm && x.r > 0 && (x.w > b.w || (x.w === b.w && x.r > b.r));
+const isPR = (x, b) => DB.settings.pr !== false && !!b && !x.warm && x.r > 0 && (x.w > b.w || (x.w === b.w && x.r > b.r));
 
+const GYM = { 'FitX Perlach': 'FitX Neuperlach', Putzbrunn: 'FitX Neuperlach' }; // same gym under three names
 // Imported files are untrusted: coerce shapes before they reach the UI.
 function clean(s) {
   s.tags = Array.isArray(s.tags) ? s.tags.map(String) : [];
   s.exercises = (Array.isArray(s.exercises) ? s.exercises : []).filter(e => e && e.exId);
   for (const e of s.exercises) e.sets = (Array.isArray(e.sets) ? e.sets : []).map(x => ({ w: num(x.w), r: Math.round(num(x.r)), note: String(x.note || ''), warm: !!x.warm }));
   s.date = /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : ymd();
+  s.location = GYM[s.location] || s.location || '';
   return s;
 }
 // One-time: turn Upper / Legs / Full Body into routines, filled from the latest session logged under that name.
@@ -110,7 +117,7 @@ function merge(d) {
 }
 
 /* ---------- views ---------- */
-let tab = 'home', cur = null, dirty = false, selM = null, metric = 'w';
+let tab = 'home', cur = null, dirty = false, selM = null, metric = DB.settings.metric || 'w', sp = '';
 const calM = new Date(); calM.setDate(1);
 const title = s => s.tags.join(' · ') || 'Workout';
 const head = (t, sub, plus = true) => `<header><div><p class="sub">${esc(sub)}</p><h1>${t}</h1></div>${plus ? `<button class="icon acc" data-a="new" aria-label="New session">${I.plus}</button>` : ''}</header>`;
@@ -130,17 +137,18 @@ function cal() {
 }
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
-  const wk = DB.sessions.filter(s => s.date >= ymd(mon)).length;
+  const wk = DB.sessions.filter(s => s.date >= ymd(mon)).length, goal = DB.settings.goal;
   return head('Gym', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })) +
-    `<section class="duo"><button class="card stat" data-a="bw"><small>Body weight</small><b>${bw ? fmt(bw.kg) : '–'}<i>kg</i></b><small>${bw ? dfmt(bw.date) : 'Tap to set'}</small></button>
-    <div class="card stat"><small>This week</small><b>${wk}<i>${wk === 1 ? 'session' : 'sessions'}</i></b><small>${DB.sessions.length} in total</small></div></section>` +
+    `<section class="duo"><button class="card stat" data-a="bw"><small>Body weight</small><b>${bw ? fw(bw.kg) : '–'}<i>${U()}</i></b><small>${bw ? dfmt(bw.date) : 'Tap to set'}</small></button>
+    <div class="card stat"><small>This week</small><b>${wk}<i>${goal ? '/ ' + goal : wk === 1 ? 'session' : 'sessions'}</i></b>${goal ? `<span class="bar"><i style="width:${Math.min(100, wk / goal * 100)}%"></i></span>` : `<small>${DB.sessions.length} in total</small>`}</div></section>` +
     cal() + '<h2>Recent</h2>' + (DB.sessions.slice(-4).reverse().map(row).join('') || EMPTY);
 }
 function log() {
-  let out = head('Log', DB.sessions.length + ' sessions'), last = '';
+  let out = head('Log', DB.sessions.length + ' sessions'), last = ''; const cnt = {};
+  DB.sessions.forEach(s => cnt[s.date.slice(0, 7)] = (cnt[s.date.slice(0, 7)] || 0) + 1);
   for (let i = DB.sessions.length - 1; i >= 0; i--) {
     const s = DB.sessions[i], k = s.date.slice(0, 7);
-    if (k !== last) { out += `<h2>${day(s.date).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h2>`; last = k; }
+    if (k !== last) { out += `<h2 class="mh"><span>${day(s.date).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</span><span>${cnt[k]} ${cnt[k] === 1 ? 'session' : 'sessions'}</span></h2>`; last = k; }
     out += row(s);
   }
   return out + (DB.sessions.length ? '' : EMPTY);
@@ -159,8 +167,8 @@ function series(id) {
     if (!sets.length) continue;
     anyW = anyW || sets.some(x => x.w > 0); pts.push({ d: s.date, sets });
   }
-  const f = !anyW ? x => x.r : metric === 'w' ? x => x.w : x => x.w * (1 + x.r / 30); // Epley estimate
-  return { unit: anyW ? 'kg' : 'reps', pts: pts.map(p => ({ d: p.d, y: Math.max(...p.sets.map(f)) })) };
+  const f = !anyW ? x => x.r : metric === 'w' ? x => toU(x.w) : x => toU(x.w) * (1 + x.r / 30); // Epley estimate
+  return { unit: anyW ? U() : 'reps', pts: pts.map(p => ({ d: p.d, y: Math.max(...p.sets.map(f)) })) };
 }
 const charts = {};
 function chart(id, pts, unit) {
@@ -185,7 +193,7 @@ function pcard(id, name, pts, unit) {
 function progress() {
   let out = head('Progress', selM ? 'Tap the muscle again to clear' : 'Tap a muscle to see its exercises') + body() +
     `<div class="scroll">${MUS.map(m => `<button class="chip${selM === m ? ' on' : ''}" data-a="mus" data-m="${m}">${m}</button>`).join('')}</div>`;
-  if (!selM) return out + pcard('bw', 'Body weight', DB.bw.map(b => ({ d: b.date, y: b.kg })), 'kg');
+  if (!selM) return out + pcard('bw', 'Body weight', DB.bw.map(b => ({ d: b.date, y: toU(b.kg) })), U());
   out += `<div class="seg">${[['w', 'Top weight'], ['1rm', 'Est. 1RM']].map(([k, l]) => `<button class="${metric === k ? 'on' : ''}" data-a="metric" data-k="${k}">${l}</button>`).join('')}</div>`;
   const cards = DB.exercises.filter(x => x.muscles.includes(selM)).map(x => ({ x, s: series(x.id) })).filter(c => c.s.pts.length)
     .sort((a, b) => b.s.pts.length - a.s.pts.length).map(c => pcard(c.x.id, c.x.name, c.s.pts, c.s.unit)).join('');
@@ -201,21 +209,61 @@ function scrub(e) {
 }
 document.addEventListener('pointermove', scrub); document.addEventListener('pointerdown', scrub);
 
-function settings() {
-  const s = DB.settings;
-  return head('Settings', 'Sync, look and data', false) + `<section class="card"><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+const rw = (p, label, val = '') => `<button class="rw" data-a="sp" data-p="${p}"><span><b>${label}</b></span><small>${esc(val)}</small>${I.chev}</button>`;
+const tg = (k, label, hint) => `<button class="rw" data-a="tg" data-k="${k}" role="switch" aria-checked="${DB.settings[k] !== false}"><span><b>${label}</b><small>${hint}</small></span><i class="tgl${DB.settings[k] !== false ? ' on' : ''}"></i></button>`;
+const pick = (k, v, label, on) => `<button class="rw${on ? ' on' : ''}" data-a="setv" data-k="${k}" data-v="${v}"><span><b>${label}</b></span><span class="ck">${I.check}</span></button>`;
+const seg = (k, opts, v) => `<div class="seg">${opts.map(([o, l]) => `<button class="${v === o ? 'on' : ''}" data-a="setv" data-k="${k}" data-v="${o}">${l}</button>`).join('')}</div>`;
+const shead = t => `<header><div><button class="txt bk" data-a="sp" data-p="">${I.back}Settings</button><h1>${t}</h1></div></header>`;
+// [name, sessions] for gyms or partners, most used first.
+function tally(f, skip) {
+  const n = {};
+  DB.sessions.forEach(s => s !== skip && String(s[f] || '').split(f === 'with' ? WITH : /$^/).forEach(v => v && (n[v] = (n[v] || 0) + 1)));
+  return Object.entries(n).sort((a, b) => b[1] - a[1]);
+}
+function exList(q) {
+  const n = {}; q = q.trim().toLowerCase();
+  DB.sessions.forEach(s => new Set(s.exercises.map(e => e.exId)).forEach(id => n[id] = (n[id] || 0) + 1));
+  return DB.exercises.filter(x => x.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name))
+    .map(x => `<button class="rw" data-a="editEx" data-id="${x.id}"><span><b>${esc(x.name)}</b><small>${esc(x.muscles.join(', ') || 'no muscles set')} · ${n[x.id] || 0} sessions</small></span>${I.chev}</button>`).join('') || '<p class="empty">No exercise matches.</p>';
+}
+const SP = {
+  '': s => head('Settings', 'Version ' + VERSION, false) +
+    `<section class="card rows">${rw('requests', 'Change requests', DB.requests.length ? DB.requests.length + ' open' : '')}</section>
+    <h2>Training</h2><section class="card rows">${rw('training', 'Goal and units', (s.goal ? s.goal + ' a week · ' : '') + U())}${rw('prog', 'Progress and PRs', (s.metric === '1rm' ? 'Est. 1RM' : 'Top weight') + (s.pr === false ? '' : ' · PRs on'))}</section>
+    <h2>Your lists</h2><section class="card rows">${rw('exercises', 'Exercises', DB.exercises.length)}${rw('routines', 'Routines', DB.templates.length)}${rw('places', 'Gyms and partners', tally('location').length + ' · ' + tally('with').length)}</section>
+    <h2>App</h2><section class="card rows">${rw('sync', 'Google sync', !s.url ? 'Off' : s.err ? 'Error' : 'Connected')}${rw('look', 'Appearance')}${rw('data', 'Data')}${rw('about', 'About')}</section>`,
+  requests: s => shead('Change requests') + `<section class="card"><label>New request<textarea class="rq" rows="3" placeholder="A bug, an idea, something to change. Tap the mic on your keyboard to dictate."></textarea></label>
+    <button class="add acc" data-a="rqAdd">Save request</button>
+    ${[...DB.requests].reverse().map(r => `<div class="rqi"><span><b>${esc(r.text)}</b><small>${new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></span><button class="icon sm" data-a="rqDel" data-id="${r.id}" aria-label="Delete request">${I.x}</button></div>`).join('')}
+    <p class="hint">${s.url ? 'Requests go to your Drive backup the next time the app is online.' : 'Requests are stored on this phone. Connect Google sync to send them to your Drive automatically, or use Export file under Data.'}</p></section>`,
+  training: s => shead('Goal and units') + `<h2>Weekly goal</h2><section class="card"><div class="stp"><button class="icon" data-a="goal" data-d="-1" aria-label="Fewer">${I.minus}</button><b>${s.goal ? s.goal + (s.goal === 1 ? ' session a week' : ' sessions a week') : 'Off'}</b><button class="icon" data-a="goal" data-d="1" aria-label="More">${I.plus}</button></div><p class="hint">Home shows how far you are this week.</p></section>
+    <h2>Units</h2><section class="card">${seg('unit', [['kg', 'Kilograms'], ['lb', 'Pounds']], U())}<p class="hint">Your log is stored in kg. This changes how weights are shown and typed.</p></section>`,
+  prog: s => shead('Progress and PRs') + `<h2>Default chart</h2><section class="card">${seg('metric', [['w', 'Top weight'], ['1rm', 'Est. 1RM']], s.metric || 'w')}<p class="hint">What the exercise charts show when you open Progress.</p></section>
+    <h2>Records</h2><section class="card rows">${tg('pr', 'PR badges', 'Mark a set that beats your earlier best')}</section>`,
+  exercises: () => shead('Exercises') + `<input class="xq" placeholder="Search ${DB.exercises.length} exercises" autocomplete="off"><section class="card rows xl">${exList('')}</section>`,
+  routines: () => shead('Routines') + `<section class="card rows">${DB.templates.map(t => `<button class="rw" data-a="tplEdit" data-id="${t.id}"><span><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join('')}</section><button class="add ghost" data-a="newTpl">+ New routine</button>`,
+  places: () => shead('Gyms and partners') + ['location', 'with'].map(f => `<h2>${f === 'with' ? 'Partners' : 'Gyms'}</h2><section class="card rows">${tally(f).map(([v, n]) => `<button class="rw" data-a="rename" data-f="${f}" data-v="${esc(v)}"><span><b>${esc(v)}</b></span><small>${n}×</small>${I.pen}</button>`).join('') || '<p class="empty sm">None yet</p>'}</section>`).join(''),
+  sync: s => shead('Google sync') + `<section class="card"><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <p class="hint" id="sstat">${esc(syncStat())}</p>
     <div class="g2"><button class="add ghost" data-a="syncNow">Test and back up</button><button class="add ghost" data-a="restore">Restore from Drive</button></div></section>
-    <h2>Accent</h2><section class="card"><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div></section>
-    <h2>Data on this phone</h2><section class="card"><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div>
-    <button class="add ghost" data-a="trash">Deleted sessions</button></section>`;
-}
+    <h2>What gets synced</h2><section class="card rows">${tg('cal', 'Calendar events', 'One event per session you log')}${tg('bak', 'Drive backup', 'Your whole log and change requests')}</section>
+    <h2>Event title</h2><section class="card rows">${[['a', 'Gym · Upper 2'], ['b', 'Upper 2 @ FitX Neuperlach'], ['c', 'Gym']].map(([v, l]) => pick('title', v, l, (s.title || 'a') === v)).join('')}</section>
+    <h2>Older sessions</h2><section class="card"><p class="hint" style="margin-top:0">${DB.sessions.filter(x => !x.app).length} sessions have no calendar event. Sessions you already entered in Google Calendar by hand would show up twice.</p><button class="add ghost" data-a="calPast">Add past sessions to calendar</button></section>`,
+  look: s => shead('Appearance') + `<h2>Accent colour</h2><section class="card"><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div></section>`,
+  data: () => shead('Data') + `<section class="card"><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div><p class="hint">Everything is stored on this phone. An export holds your sessions, exercises, routines and change requests.</p></section>
+    <section class="card rows" style="margin-top:10px"><button class="rw" data-a="trash"><span><b>Deleted sessions</b></span><small>${DB.trash.length || ''}</small>${I.chev}</button></section>`,
+  about: () => shead('About') + `<section class="card rows"><div class="rw"><span><b>Version</b></span><small>${VERSION}</small></div><div class="rw"><span><b>Sessions logged</b></span><small>${DB.sessions.length}</small></div></section>
+    <button class="add ghost" data-a="update">Check for update</button><p class="hint">Muscle figure artwork: react-native-body-highlighter (MIT licence).</p>`,
+};
+const settings = () => (SP[sp] || SP[''])(DB.settings);
 function bindSettings() {
-  $('#view .nm').oninput = e => { DB.settings.url = e.target.value.trim(); save(); };
-  $('#view [type=file]').onchange = async e => {
+  const v = $('#view'), u = $('.nm', v), f = $('[type=file]', v), q = $('.xq', v);
+  if (u) u.oninput = e => { DB.settings.url = e.target.value.trim(); save(); };
+  if (f) f.onchange = async e => {
     try { const n = merge(JSON.parse(await e.target.files[0].text())); toast(`Imported ${n} new sessions`); tab = 'log'; render(); }
     catch { toast('That file could not be read'); }
   };
+  if (q) q.oninput = () => $('.xl', v).innerHTML = exList(q.value);
 }
 function render(still) {
   $('#view').classList.toggle('still', !!still); // skip the entrance animation for in-place updates
@@ -225,18 +273,17 @@ function render(still) {
 }
 
 /* ---------- session editor ---------- */
-const WITH = /\s*,\s*/;
 // Gyms / partners from past sessions, most used first; the chosen ones are marked.
 function opts(f) {
-  const n = {}, sel = f === 'with' ? cur.with.split(WITH) : [cur.location];
-  DB.sessions.forEach(s => s !== cur && String(s[f] || '').split(f === 'with' ? WITH : /$^/).forEach(v => v && (n[v] = (n[v] || 0) + 1)));
-  return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 6).map(v => `<button class="opt${sel.includes(v) ? ' on' : ''}" data-a="quick" data-f="${f}" data-v="${esc(v)}"><b>${esc(v)}</b><small>${n[v]}×</small><span class="ck">${I.check}</span></button>`).join('');
+  const sel = f === 'with' ? cur.with.split(WITH) : [cur.location];
+  return tally(f, cur).slice(0, 6).map(([v, n]) => `<button class="opt${sel.includes(v) ? ' on' : ''}" data-a="quick" data-f="${f}" data-v="${esc(v)}"><b>${esc(v)}</b><small>${n}×</small><span class="ck">${I.check}</span></button>`).join('');
 }
+const topGym = () => tally('location')[0]?.[0] || '';
 const setOpts = f => { const o = $('#o-' + f); if (o) o.innerHTML = opts(f); };
 const F = {
-  when: () => `<div class="g3"><label>Date<input type="date" data-s="date" value="${cur.date}"></label><label>In<input type="time" data-s="start" value="${cur.start || ''}"></label><label>Out<input type="time" data-s="end" value="${cur.end || ''}"></label></div>`,
-  where: () => `<label>Gym<input data-s="location" value="${esc(cur.location)}" placeholder="Type a gym" autocomplete="off"></label><div class="opts" id="o-location">${opts('location')}</div>`,
-  who: () => `<label>With<input data-s="with" value="${esc(cur.with)}" placeholder="Names, separated by commas" autocomplete="off"></label><div class="opts" id="o-with">${opts('with')}</div>`,
+  when: () => `<div class="g3" id="when"><label>Date<button class="field" data-a="pickDate">${dfmt(cur.date)}</button></label><label>In<button class="field" data-a="pickTime" data-k="start">${cur.start || '–'}</button></label><label>Out<button class="field${cur.end ? '' : ' ph'}" data-a="pickTime" data-k="end">${cur.end || plus90(cur.start || hm())}</button></label></div>`,
+  where: () => `<label>Gym<input class="ans" data-s="location" value="${esc(cur.location)}" placeholder="Type a new gym" autocomplete="off"></label><div class="opts" id="o-location">${opts('location')}</div>`,
+  who: () => `<label>With<input class="ans" data-s="with" value="${esc(cur.with)}" placeholder="Nobody yet. Type names" autocomplete="off"></label><div class="opts" id="o-with">${opts('with')}</div>`,
   what: () => '<h3>Routines</h3><div class="chips" id="rts"></div><h3>Muscle groups</h3><div class="chips" id="tags"></div>',
 };
 // New sessions are created one question at a time; wiz is the current step, -1 means the full editor.
@@ -257,7 +304,7 @@ function renderEd() {
     <div id="exs"></div><div id="load"></div>
     <button class="add" data-a="addEx">${I.plus}Add exercise</button>
     <h3>Extras</h3>
-    <div class="g2"><label>Water<input data-s="water" value="${esc(s.water)}" placeholder="e.g. 2 l"></label><label>Body weight<input data-s="bodyweight" inputmode="decimal" value="${s.bodyweight ? fmt(s.bodyweight) : ''}" placeholder="kg"></label></div>
+    <div class="g2"><label>Water<input data-s="water" value="${esc(s.water)}" placeholder="e.g. 2 l"></label><label>Body weight<input data-s="bodyweight" inputmode="decimal" value="${s.bodyweight ? fw(s.bodyweight) : ''}" placeholder="${U()}"></label></div>
     <label style="margin-top:14px">Session notes<textarea data-s="note" rows="2">${esc(s.note)}</textarea></label></div>`;
   renderTags(); renderExs();
   dragInit($('#exs'), '.ex', o => { cur.exercises = o.map(i => cur.exercises[i]); touch(); renderExs(); });
@@ -295,7 +342,7 @@ function renderExs() {
   box.innerHTML = cur.exercises.map((e, i) => {
     const x = exById(e.exId) || { name: 'Unknown exercise' }, l = latest(e.exId, cur), b = best(e.exId, cur); let n = 0;
     return `<article class="ex" data-i="${i}"><div class="exh"><span class="grip" data-grip aria-label="Drag to reorder">${I.grip}</span><div class="exn"><b>${esc(x.name)}</b><small>${l ? 'Last done ' + dfmt(l.s.date) : 'First time'}</small></div><button class="icon sm" data-a="rmEx" aria-label="Remove exercise">${I.x}</button></div>` +
-      e.sets.map((s, j) => `<div class="set${isPR(s, b) ? ' pr' : ''}" data-si="${j}"><div class="sl"><button class="sn${s.warm ? ' w' : ''}" data-a="warm" aria-label="Toggle warm-up set">${s.warm ? 'W' : ++n}</button><input data-f="w" inputmode="decimal" value="${s.w ? fmt(s.w) : ''}" placeholder="0" aria-label="Weight"><i>${x.bw ? '+kg' : 'kg'}</i><em>×</em><input data-f="r" inputmode="numeric" value="${s.r || ''}" placeholder="0" aria-label="Reps"><span class="prb">PR</span><span class="sp"></span><button class="mini" data-a="setNote" aria-label="Set note">${I.note}</button><button class="mini" data-a="rmSet" aria-label="Remove set">${I.minus}</button></div>${s.note ? `<input class="snote" data-f="note" value="${esc(s.note)}" placeholder="Set note">` : ''}</div>`).join('') +
+      e.sets.map((s, j) => `<div class="set${isPR(s, b) ? ' pr' : ''}" data-si="${j}"><div class="sl"><button class="sn${s.warm ? ' w' : ''}" data-a="warm" aria-label="Toggle warm-up set">${s.warm ? 'W' : ++n}</button><input data-f="w" inputmode="decimal" value="${s.w ? fw(s.w) : ''}" placeholder="0" aria-label="Weight"><i>${U()}</i><em>×</em><input data-f="r" inputmode="numeric" value="${s.r || ''}" placeholder="0" aria-label="Reps"><span class="prb">PR</span><span class="sp"></span><button class="mini" data-a="setNote" aria-label="Set note">${I.note}</button><button class="mini" data-a="rmSet" aria-label="Remove set">${I.minus}</button></div>${s.note ? `<input class="snote" data-f="note" value="${esc(s.note)}" placeholder="Set note">` : ''}</div>`).join('') +
       `<div class="exf"><button class="chip sm ghost" data-a="addSet">+ Set</button><label class="bench">Setting<input data-e="bench" value="${esc(e.bench)}" placeholder="–"></label></div><textarea data-e="note" rows="1" placeholder="Exercise notes">${esc(e.note)}</textarea></article>`;
   }).join('');
   $$('#ed textarea').forEach(grow);
@@ -305,13 +352,13 @@ $('#ed').addEventListener('input', e => {
   const t = e.target, d = t.dataset, ex = t.closest('.ex');
   if (t.tagName === 'TEXTAREA') grow(t);
   if (d.s) {
-    cur[d.s] = d.s === 'bodyweight' ? (num(t.value) || null) : t.value;
+    cur[d.s] = d.s === 'bodyweight' ? (fromU(num(t.value)) || null) : t.value;
     if (d.s === 'with' || d.s === 'location') setOpts(d.s);
     if (d.s === 'with') renderTags(); else metaSum();
   } else if (d.e) cur.exercises[+ex.dataset.i][d.e] = t.value;
   else if (d.f) {
     const st = t.closest('.set'), x = cur.exercises[+ex.dataset.i], set = x.sets[+st.dataset.si];
-    set[d.f] = d.f === 'note' ? t.value : d.f === 'r' ? Math.round(num(t.value)) : num(t.value);
+    set[d.f] = d.f === 'note' ? t.value : d.f === 'r' ? Math.round(num(t.value)) : fromU(num(t.value));
     if (d.f !== 'note') st.classList.toggle('pr', isPR(set, best(x.exId, cur)));
   }
   touch();
@@ -320,29 +367,40 @@ function closeEd() {
   const s = cur, ed = $('#ed');
   if (!s.exercises.length && !s.tags.length && !s.note) DB.sessions = DB.sessions.filter(x => x !== s); // untouched session: discard
   else if (s.bodyweight && DB.sessions.includes(s)) setBw(s.date, s.bodyweight);
-  if (dirty && s.app) enqueue(s.id);
+  if (dirty) { DB.settings.unsynced = true; if (s.app) enqueue(s.id); }
   cur = null; sortSes(); persist();
   ed.classList.remove('show'); setTimeout(() => { if (!cur) ed.hidden = true; }, 450);
   render(); flush();
 }
 
-// Reorder by dragging the grip: the item jumps into place as the finger crosses a neighbour's midpoint.
-// shortcut: no auto-scroll while dragging, add it if lists get longer than a screen often.
+// Reorder by dragging the grip. The dragged item follows the finger and the others slide out of the way.
+// Nothing moves in the DOM until release: moving the touched element mid-drag ends the touch on iOS.
 function dragInit(list, sel, done) {
   list.addEventListener('pointerdown', e => {
     const g = e.target.closest('[data-grip]'); if (!g) return;
-    const it = g.closest(sel); e.preventDefault(); g.setPointerCapture(e.pointerId); it.classList.add('drag');
-    const mv = ev => {
-      for (const s of $$(sel, list)) {
-        if (s === it) continue;
-        const r = s.getBoundingClientRect(), mid = r.top + r.height / 2, after = s.compareDocumentPosition(it) & 4;
-        if (after && ev.clientY < mid) { list.insertBefore(it, s); break; }
-        if (!after && ev.clientY > mid) list.insertBefore(it, s.nextSibling);
-      }
+    e.preventDefault();
+    const items = $$(sel, list), it = g.closest(sel), from = items.indexOf(it), box = list.closest('#ed, .panel');
+    const rc = items.map(x => x.getBoundingClientRect()), mid = rc.map(r => r.top + r.height / 2);
+    const H = rc[from].height + (items.length > 1 ? rc[1].top - rc[0].bottom : 0), y0 = e.clientY, s0 = box.scrollTop;
+    let y = y0, to = from, raf;
+    it.classList.add('drag');
+    const frame = () => {
+      if (y < 110) box.scrollTop -= 10; else if (y > innerHeight - 110) box.scrollTop += 10; // auto-scroll near the screen edges
+      const dy = y - y0 + box.scrollTop - s0, c = mid[from] + dy;
+      to = mid.filter((m, j) => j !== from && m < c).length;
+      items.forEach((x, j) => { if (j !== from) x.style.transform = j < from && j >= to ? `translateY(${H}px)` : j > from && j <= to ? `translateY(${-H}px)` : ''; });
+      it.style.transform = `translateY(${dy}px) scale(1.02)`;
+      raf = requestAnimationFrame(frame);
     };
-    const up = () => { g.removeEventListener('pointermove', mv); it.classList.remove('drag'); done($$(sel, list).map(x => +x.dataset.i)); };
-    g.addEventListener('pointermove', mv);
-    g.addEventListener('pointerup', up, { once: true }); g.addEventListener('pointercancel', up, { once: true });
+    const mv = ev => { y = ev.clientY; };
+    const up = () => {
+      cancelAnimationFrame(raf);
+      for (const n of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(n, n === 'pointermove' ? mv : up);
+      const o = items.map((_, j) => j); o.splice(to, 0, o.splice(from, 1)[0]);
+      done(o); // callers re-render the list, which drops the transforms
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    frame();
   });
 }
 
@@ -356,6 +414,15 @@ function sheet(html, cls = '') {
 function closeSheet(w) { w.classList.remove('show'); setTimeout(() => w.remove(), 400); w.onclose?.(); }
 function refresh() { $$('.sheet').forEach(s => s.redraw?.()); if (cur) { renderTags(); renderExs(); } else render(); }
 
+// Bottom-sheet wheel picker: iOS opens its own date and time pickers in the middle of the screen.
+function wheel(title, cols, onSet, clearable) {
+  const H = 44, w = sheet(`<h3>${title}</h3><div class="wheel"><div class="band"></div>${cols.map(c => `<div class="col"><i></i><i></i>${c.items.map(x => `<i>${x}</i>`).join('')}<i></i><i></i></div>`).join('')}</div>
+    <div class="g2"><button class="add ghost" data-a="${clearable ? 'wheelClear' : 'closeSheet'}">${clearable ? 'Clear' : 'Cancel'}</button><button class="add acc" data-a="wheelSet">Set</button></div>`);
+  const els = $$('.col', w); els.forEach((el, i) => el.scrollTop = cols[i].at * H);
+  w.read = () => els.map(el => Math.round(el.scrollTop / H)); w.onSet = onSet;
+}
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+function setWhen(k, v) { cur[k] = v; touch(); const g = $('#when'); if (g) g.outerHTML = F.when(); metaSum(); }
 function ask(msg, ok = 'OK', danger) {
   return new Promise(res => {
     const w = document.createElement('div'); w.className = 'dlg';
@@ -392,7 +459,8 @@ function exSheet(x) {
   const w = sheet(`<h3>Exercise</h3><label>Name<input class="nm" value="${esc(x.name)}"></label><p class="hint" style="margin-top:16px">Muscles it trains</p>
     <div class="chips">${MUS.map(m => `<button class="chip${x.muscles.includes(m) ? ' on' : ''}" data-a="exMus" data-m="${m}" style="text-transform:capitalize">${m}</button>`).join('')}</div>
     <p class="hint" style="margin-top:16px">For dips, pull-ups and similar: log only the added weight.</p>
-    <div class="chips"><button class="chip${x.bw ? ' on' : ''}" data-a="exBw">Body-weight exercise</button></div><button class="add acc" data-a="closeSheet">Done</button>`);
+    <div class="chips"><button class="chip${x.bw ? ' on' : ''}" data-a="exBw">Body-weight exercise</button></div>
+    <div class="g2"><button class="add ghost" data-a="exMerge">Merge into…</button><button class="add danger" data-a="exDel">Delete</button></div><button class="add acc" data-a="closeSheet">Done</button>`);
   w.x = x; $('.nm', w).oninput = e => { x.name = e.target.value.trim() || x.name; save(); };
   w.onclose = refresh;
 }
@@ -416,7 +484,7 @@ function tplSheet(t, isNew) {
       if (old && old !== t.name) DB.sessions.forEach(s => s.tags = s.tags.map(x => x === old ? t.name : x));
       if (isNew && cur && !cur.tags.includes(t.name)) { cur.tags.push(t.name); dirty = true; }
     }
-    save(); if (cur) renderTags();
+    save(); if (cur) renderTags(); else render(true);
   };
 }
 
@@ -426,12 +494,14 @@ function eventOf(s) {
   const [h, mi] = st.split(':').map(Number), [eh, em] = en.split(':').map(Number);
   const a = new Date(y, m - 1, d, h, mi), dur = ((eh * 60 + em) - (h * 60 + mi) + 1440) % 1440 || 90;
   const lines = [s.with && 'With ' + s.with + (s.follow ? ' (their schedule)' : ''),
-  ...s.exercises.map(e => (exById(e.exId)?.name || '?') + ': ' + e.sets.map(x => (x.warm ? 'W ' : '') + fmt(x.w) + '×' + x.r).join(', ')),
+  ...s.exercises.map(e => (exById(e.exId)?.name || '?') + ': ' + e.sets.map(x => (x.warm ? 'W ' : '') + fw(x.w) + '×' + x.r).join(', ')),
   s.water && 'Water: ' + s.water, s.note];
-  return { op: 'upsert', id: s.id, title: 'Gym' + (s.tags.length ? ' · ' + s.tags.join(' + ') : ''), start: a.toISOString(), end: new Date(+a + dur * 6e4).toISOString(), location: s.location || '', description: lines.filter(Boolean).join('\n') };
+  const tags = s.tags.join(' + '), ts = DB.settings.title;
+  const name = ts === 'c' ? 'Gym' : ts === 'b' ? (tags || 'Gym') + (s.location ? ' @ ' + s.location : '') : 'Gym' + (tags ? ' · ' + tags : '');
+  return { op: 'upsert', id: s.id, title: name, start: a.toISOString(), end: new Date(+a + dur * 6e4).toISOString(), location: s.location || '', description: lines.filter(Boolean).join('\n') };
 }
 let flushing = false; const again = new Set();
-function enqueue(id) { if (!DB.settings.url) return; DB.queue = DB.queue.filter(x => x !== id).concat(id); if (flushing) again.add(id); }
+function enqueue(id) { if (!DB.settings.url || DB.settings.cal === false) return; DB.queue = DB.queue.filter(x => x !== id).concat(id); if (flushing) again.add(id); }
 async function post(body) {
   // text/plain keeps this a "simple" request, which Apps Script web apps need (no CORS preflight).
   const r = await fetch(DB.settings.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
@@ -439,16 +509,17 @@ async function post(body) {
   return j;
 }
 async function flush(force) {
-  if (!DB.settings.url || flushing || (!force && !DB.queue.length)) return;
+  if (!DB.settings.url || flushing || (!force && !DB.queue.length && !DB.settings.unsynced)) return;
   flushing = true; again.clear();
-  const ids = [...DB.queue], { settings, queue, ...backup } = DB;
+  const ids = DB.queue.slice(0, 20), { settings, queue, ...backup } = DB; // 20 events per call keeps Google's script well inside its limits
   const ops = ids.map(id => { const s = DB.sessions.find(x => x.id === id); return s ? eventOf(s) : { op: 'delete', id }; });
   try {
-    await post({ ops, backup });
+    await post({ ops, ...(settings.bak !== false && { backup }) });
     DB.queue = DB.queue.filter(id => !ids.includes(id) || again.has(id));
-    DB.settings.lastSync = Date.now(); DB.settings.err = '';
+    DB.settings.lastSync = Date.now(); DB.settings.err = ''; DB.settings.unsynced = false;
   } catch (e) { DB.settings.err = String(e.message || e); if (force) throw e; }
   finally { flushing = false; persist(); }
+  if (DB.queue.length && !DB.settings.err) return flush(force); // next chunk
 }
 addEventListener('online', () => flush());
 const syncStat = () => {
@@ -461,11 +532,23 @@ const syncStat = () => {
 /* ---------- actions ---------- */
 const exI = t => +t.closest('.ex').dataset.i;
 const A = {
-  tab(t) { tab = t.dataset.tab; render(); scrollTo(0, 0); },
+  tab(t) { tab = t.dataset.tab; sp = ''; render(); scrollTo(0, 0); },
+  sp(t) { sp = t.dataset.p; render(); scrollTo(0, 0); },
   new() {
-    const s = { id: uid('s'), app: true, date: ymd(), start: hm(), end: '', location: DB.sessions.at(-1)?.location || '', with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
+    const s = { id: uid('s'), app: true, date: ymd(), start: hm(), end: '', location: topGym(), with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
     DB.sessions.push(s); cur = s; dirty = true; wiz = 0; renderWiz(); showEd();
   },
+  pickTime(t) {
+    const k = t.dataset.k, [h, m] = (cur[k] || (k === 'end' ? plus90(cur.start || hm()) : hm())).split(':').map(Number);
+    wheel(k === 'end' ? 'Clock out' : 'Clock in', [{ items: range(0, 23).map(pad), at: h }, { items: range(0, 59).map(pad), at: m }], v => setWhen(k, v ? pad(v[0]) + ':' + pad(v[1]) : ''), k === 'end');
+  },
+  pickDate() {
+    const [y, m, d] = cur.date.split('-').map(Number), y0 = 2025, ys = range(y0, new Date().getFullYear() + 1);
+    wheel('Date', [{ items: range(1, 31), at: d - 1 }, { items: range(0, 11).map(i => new Date(2000, i, 1).toLocaleDateString('en-GB', { month: 'short' })), at: m - 1 }, { items: ys, at: Math.max(0, y - y0) }],
+      v => { const yy = ys[Math.min(v[2], ys.length - 1)], mm = Math.min(v[1], 11); setWhen('date', `${yy}-${pad(mm + 1)}-${pad(Math.min(v[0] + 1, new Date(yy, mm + 1, 0).getDate()))}`); }); // 31 Feb -> last day of Feb
+  },
+  wheelSet(t) { const w = t.closest('.sheet'); w.onSet(w.read()); closeSheet(w); },
+  wheelClear(t) { const w = t.closest('.sheet'); w.onSet(null); closeSheet(w); },
   wizNext() { if (++wiz < STEPS.length) return renderWiz(); wiz = -1; renderEd(); $('#ed').scrollTop = 0; },
   wizBack() {
     if (wiz > 0) { wiz--; return renderWiz(); }
@@ -512,7 +595,7 @@ const A = {
   editEx(t) { exSheet(exById(t.dataset.id)); },
   exMus(t) { const x = t.closest('.sheet').x, m = t.dataset.m; x.muscles = x.muscles.includes(m) ? x.muscles.filter(k => k !== m) : [...x.muscles, m]; t.classList.toggle('on'); save(); },
   exBw(t) { const x = t.closest('.sheet').x; x.bw = !x.bw; t.classList.toggle('on'); save(); },
-  newTpl() { const t = { id: uid('t'), name: '', exIds: cur.exercises.map(e => e.exId) }; DB.templates.push(t); tplSheet(t, true); },
+  newTpl() { const t = { id: uid('t'), name: '', exIds: cur ? cur.exercises.map(e => e.exId) : [] }; DB.templates.push(t); tplSheet(t, true); },
   tpls() {
     if (DB.templates.length === 1) return tplSheet(DB.templates[0]);
     sheet('<h3>Routines</h3>' + DB.templates.map(t => `<button class="ses" data-a="tplOpen" data-id="${t.id}"><span class="mid"><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join(''));
@@ -521,13 +604,71 @@ const A = {
   tplAdd(t) { const w = t.closest('.sheet'); picker(id => { w.t.exIds.push(id); save(); w.redraw(); }, w.t.exIds); },
   tplRm(t) { const w = t.closest('.sheet'); w.t.exIds.splice(+t.closest('.trow').dataset.i, 1); save(); w.redraw(); },
   async tplDel(t) { const w = t.closest('.sheet'); if (!await ask('Delete this routine? Logged sessions keep their data.', 'Delete', true)) return; w.gone = true; closeSheet(w); },
-  mus(t) { selM = selM === t.dataset.m ? null : t.dataset.m; render(true); },
+  mus(t) {
+    const x = $('.scroll').scrollLeft; selM = selM === t.dataset.m ? null : t.dataset.m; render(true);
+    const sc = $('.scroll'), on = $('.on', sc); sc.scrollLeft = x; // keep the chip row where it was
+    if (on && !t.classList.contains('chip')) sc.scrollLeft += on.getBoundingClientRect().left - sc.getBoundingClientRect().left - (sc.clientWidth - on.offsetWidth) / 2; // picked on the figure: bring its chip into view
+  },
   metric(t) { metric = t.dataset.k; render(true); },
   bw() {
-    const w = sheet(`<h3>Body weight</h3><label>Today, in kg<input class="nm" inputmode="decimal" value="${DB.bw.at(-1) ? fmt(DB.bw.at(-1).kg) : ''}"></label><button class="add acc" data-a="bwSave">Save</button>`);
+    const w = sheet(`<h3>Body weight</h3><label>Today, in ${U()}<input class="nm" inputmode="decimal" value="${DB.bw.at(-1) ? fw(DB.bw.at(-1).kg) : ''}"></label><button class="add acc" data-a="bwSave">Save</button>`);
     $('.nm', w).focus();
   },
-  bwSave(t) { const w = t.closest('.sheet'), kg = num($('.nm', w).value); if (kg > 0) { setBw(ymd(), kg); persist(); } closeSheet(w); render(); },
+  bwSave(t) { const w = t.closest('.sheet'), kg = fromU(num($('.nm', w).value)); if (kg > 0) { setBw(ymd(), kg); persist(); } closeSheet(w); render(); },
+  rqAdd() {
+    const text = $('#view .rq').value.trim(); if (!text) return toast('Write the request first');
+    DB.requests.push({ id: uid('r'), text, at: Date.now() }); DB.settings.unsynced = true; persist(); render(true); flush(); toast('Request saved');
+  },
+  async rqDel(t) {
+    if (!await ask('Delete this request?', 'Delete', true)) return;
+    DB.requests = DB.requests.filter(r => r.id !== t.dataset.id); DB.settings.unsynced = true; persist(); render(true); flush();
+  },
+  setv(t) { const k = t.dataset.k; DB.settings[k] = t.dataset.v; if (k === 'metric') metric = t.dataset.v; save(); render(true); },
+  tg(t) { const k = t.dataset.k; DB.settings[k] = DB.settings[k] === false; save(); render(true); }, // these switches default to on
+  goal(t) { DB.settings.goal = Math.max(0, Math.min(7, (DB.settings.goal || 0) + +t.dataset.d)); save(); render(true); },
+  tplEdit(t) { tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
+  rename(t) {
+    const w = sheet(`<h3>Rename</h3><label>Name<input class="nm" value="${esc(t.dataset.v)}" autocomplete="off"></label><p class="hint">Changes it in every session. Use a name that already exists to merge the two.</p><button class="add acc" data-a="renameSave">Save</button>`);
+    w.f = t.dataset.f; w.v = t.dataset.v;
+  },
+  renameSave(t) {
+    const w = t.closest('.sheet'), nv = $('.nm', w).value.trim(), f = w.f, old = w.v;
+    if (nv && nv !== old) {
+      for (const s of [...DB.sessions, ...DB.trash]) {
+        if (f === 'location') { if (s.location === old) s.location = nv; }
+        else s.with = [...new Set(String(s.with || '').split(WITH).filter(Boolean).map(x => x === old ? nv : x))].join(', ');
+      }
+      DB.settings.unsynced = true; persist();
+    }
+    closeSheet(w); render(true);
+  },
+  exMerge(t) {
+    const w = t.closest('.sheet'), x = w.x;
+    picker(async id => {
+      const into = exById(id);
+      if (!await ask(`Merge "${x.name}" into "${into.name}"? All its logged sets move over and "${x.name}" is removed.`, 'Merge', true)) return;
+      for (const s of [...DB.sessions, ...DB.trash]) for (const e of s.exercises) if (e.exId === x.id) e.exId = id;
+      for (const tp of DB.templates) tp.exIds = [...new Set(tp.exIds.map(i => i === x.id ? id : i))];
+      DB.exercises = DB.exercises.filter(e => e !== x); DB.settings.unsynced = true; persist(); closeSheet(w);
+    }, [x.id]);
+  },
+  async exDel(t) {
+    const w = t.closest('.sheet'), x = w.x;
+    if ([...DB.sessions, ...DB.trash].some(s => s.exercises.some(e => e.exId === x.id))) return toast('It has logged sets. Merge it into another exercise instead.');
+    if (!await ask(`Delete "${x.name}"?`, 'Delete', true)) return;
+    DB.exercises = DB.exercises.filter(e => e !== x); DB.templates.forEach(tp => tp.exIds = tp.exIds.filter(i => i !== x.id)); persist(); closeSheet(w);
+  },
+  async calPast() {
+    const list = DB.sessions.filter(s => !s.app);
+    if (!DB.settings.url || DB.settings.cal === false) return toast('Connect the script and turn calendar events on first');
+    if (!list.length) return toast('Every session already has an event');
+    if (!await ask(`Add ${list.length} past sessions to your Google Calendar?`, 'Add')) return;
+    list.forEach(s => { s.app = true; enqueue(s.id); }); persist(); render(true); toast('Sending to your calendar…'); flush();
+  },
+  update() {
+    const c = navigator.serviceWorker?.controller; if (!c) return toast('Update check is not available here');
+    toast('Checking…'); c.postMessage('check');
+  },
   accent(t) { DB.settings.accent = t.dataset.c; save(); applyAccent(); $$('.sw').forEach(b => b.classList.toggle('on', b === t)); },
   async syncNow() {
     if (!DB.settings.url) return toast('Paste the script URL first');
@@ -554,12 +695,12 @@ document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]
 document.addEventListener('gesturestart', e => e.preventDefault());
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
-applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); seedRoutines(); render(); flush();
+applyAccent(); [...DB.sessions, ...DB.trash].forEach(clean); purge(); sortSes(); seedRoutines(); render(); flush();
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker; let had = !!sw.controller, upT;
   sw.register('sw.js').catch(() => { });
   // A newer version arrived in the background: reload, unless a session or sheet is open (then it applies on the next open).
   const fresh = () => { clearTimeout(upT); upT = setTimeout(() => { if (!cur && !$('.sheet')) { persist(); location.reload(); } }, 1500); };
-  sw.addEventListener('message', e => e.data === 'updated' && fresh());
+  sw.addEventListener('message', e => { if (e.data === 'updated') { toast('Updating…'); fresh(); } else if (e.data === 'current') toast('You have the latest version'); else if (e.data === 'offline') toast('No connection'); });
   sw.addEventListener('controllerchange', () => { if (had) fresh(); had = true; });
 }

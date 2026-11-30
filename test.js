@@ -22,13 +22,14 @@ const n = merge({
     S('a', '2026-11-01', ['Upper 2'], [E('dips', [5, 8]), E('row', [50, 8, true], [60, 7])]),
     S('b', '2026-11-10', ['Legs'], [E('dips', [10, 8], [12.5, 6])], { bodyweight: 80 }),   // dips PR on a leg day
     S('c', '2026-11-20', ['Upper 2'], [E('row', [60, 8])]),                                   // dips removed that day
-    { id: 'bad', date: 'nope', tags: null, exercises: [{ exId: 'row', sets: [{ w: '12,5', r: '8/9' }] }, null] },
+    { id: 'bad', date: 'nope', location: 'Putzbrunn', tags: null, exercises: [{ exId: 'row', sets: [{ w: '12,5', r: '8/9' }] }, null] },
   ],
 });
 assert.equal(n, 4);
 assert.deepEqual(exById('dips').muscles, ['chest', 'triceps']);            // unknown muscle dropped
 const bad = DB.sessions.find(s => s.id === 'bad');
 assert.deepEqual(bad.exercises[0].sets[0], { w: 12.5, r: 8, note: '', warm: false });  // coerced
+assert.equal(bad.location, 'FitX Neuperlach');                              // same gym under another name
 DB.sessions = DB.sessions.filter(s => s !== bad);
 assert.equal(DB.bw.at(-1).kg, 80);
 // Upper / Legs / Full Body become routines, filled from the latest session with that name (once).
@@ -39,6 +40,8 @@ DB.templates.splice(1, 1); seedRoutines(); assert.equal(DB.templates.length, 3);
 
 // New Upper 2 session: template list is used (dips is back), values come from the LATEST time each was done.
 A.new(); assert.equal(wiz, 0); const s = cur; s.date = '2026-11-30';
+assert.equal(s.location, 'FitX');                                          // default gym = most used one
+setWhen('end', '20:15'); assert.ok(F.when().includes('20:15')); setWhen('end', ''); assert.ok(F.when().includes('field ph'));
 A.quick({ dataset: { f: 'location', v: 'Other' } }); A.quick({ dataset: { f: 'with', v: 'Max' } }); A.quick({ dataset: { f: 'with', v: 'Izy' } }); A.quick({ dataset: { f: 'with', v: 'Max' } });
 assert.ok(s.location === 'Other' && s.with === 'Izy');
 A.wizNext(); A.wizNext(); A.wizNext();
@@ -78,14 +81,30 @@ assert.ok(DB.sessions.includes(s) && !DB.trash.length && !('deletedAt' in s));
 DB.trash.push({ id: 'old', deletedAt: Date.now() - 31 * 864e5 }, { id: 'recent', deletedAt: Date.now() - 29 * 864e5 }); purge();
 assert.deepEqual(DB.trash.map(x => x.id), ['recent']); DB.trash = [];
 
+// Notes for Claude are stored locally and flagged for the next backup.
+const q0 = document.querySelector;
+document.querySelector = () => ({ value: '  drag is broken  ', classList: { toggle() { }, add() { }, remove() { } }, set innerHTML(v) { }, set oninput(v) { }, set onchange(v) { }, textContent: '' });
+A.rqAdd(); assert.ok(DB.requests.length === 1 && DB.requests[0].text === 'drag is broken' && DB.settings.unsynced);
+sp = 'requests'; assert.ok(settings().includes('drag is broken') && !/claude|(?<![a-z])ai(?![a-z])/i.test(Object.keys(SP).map(k => SP[k](DB.settings)).join('')));
+document.querySelector = q0;
+
 // Progress series and every view render without throwing.
 metric = 'w'; assert.deepEqual(series('dips').pts.map(p => p.y), [5, 12.5]);
 metric = '1rm'; assert.equal(series('row').pts[0].y, 60 * (1 + 7 / 30));  // warm-up ignored
 for (const t of ['home', 'log', 'progress', 'settings']) { tab = t; render(); }
-assert.ok(settings().includes('Deleted sessions') && !home().includes('data-a="settings"'));
+for (const k of Object.keys(SP)) { sp = k; render(); }                     // every settings page renders
+sp = 'data'; assert.ok(settings().includes('Deleted sessions') && !home().includes('data-a="settings"'));
+// Units: stored in kg, shown in lb. Weekly goal shows on Home. PR badges can be switched off.
+DB.settings.unit = 'lb'; assert.equal(fw(100), '220,46'); assert.ok(Math.abs(fromU(220.462) - 100) < 1e-9); DB.settings.unit = 'kg';
+DB.settings.goal = 4; assert.ok(home().includes('/ 4')); DB.settings.goal = 0;
+DB.settings.pr = false; assert.ok(!isPR({ w: 999, r: 9 }, { w: 1, r: 1 })); DB.settings.pr = true;
+// Calendar title styles, and renaming a gym across sessions.
+DB.settings.title = 'b'; assert.equal(eventOf(s).title, 'Upper 2 @ Other'); DB.settings.title = 'c'; assert.equal(eventOf(s).title, 'Gym'); delete DB.settings.title;
+A.renameSave({ closest: () => ({ f: 'location', v: 'FitX', querySelector: () => ({ value: ' Home Gym ' }), classList: { remove() { } }, remove() { } }) });
+assert.ok(DB.sessions.some(x => x.location === 'Home Gym') && !DB.sessions.some(x => x.location === 'FitX'));
 selM = 'back'; assert.ok(progress().includes('Row'));
 assert.ok(body().includes('class="m has on" data-a="mus" data-m="back"') && MUS.every(m => BODY.some(p => p[0] === m))); // every muscle is tappable on the figure
-assert.ok(home().includes('data-a="open"') && log().includes('Upper 2'));
+assert.ok(home().includes('data-a="open"') && log().includes('Upper 2') && log().includes('November 2026</span><span>4 sessions'));
 
 if (fs.existsSync('private/import.json')) {                                // real notes, when present
   DB = blank(); const k = merge(JSON.parse(fs.readFileSync('private/import.json', 'utf8')));
