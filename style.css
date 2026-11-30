@@ -132,13 +132,12 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .file{cursor:pointer}
 
 /* ---------- progress ---------- */
-.body{display:block;width:100%;max-width:340px;margin:0 auto 14px}
-.n{fill:#141416}
-.m{fill:var(--s2);cursor:pointer;transition:fill .3s}
-.m.has{fill:#303036}
+.body{display:block;width:100%;max-width:400px;margin:-6px auto 8px}
+.n{fill:#19191c}
+.m{fill:#26262b;cursor:pointer;transition:fill .3s}
+.m.has{fill:#3b3b43}
 .m.on{fill:var(--acc)}
 .ax{fill:var(--mut);font-size:10px;font-variant-numeric:tabular-nums}
-.body .ax{font-size:9px;letter-spacing:.14em}
 .scroll{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 14px;padding:0 18px;scrollbar-width:none}
 .scroll::-webkit-scrollbar{display:none}
 .scroll .chip{flex:none;text-transform:capitalize}
@@ -162,7 +161,7 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 
 @media (hover:hover){
   .ses:hover,.chip:not(.on):hover,.add:hover,.icon:not(.acc):hover,.card.stat:is(button):hover{border-color:var(--mut)}
-  .m:hover:not(.on){fill:#45454d}
+  .m:hover:not(.on){fill:#50505a}
   nav button:hover{color:var(--fg)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.chart .ln{stroke-dashoffset:0}}

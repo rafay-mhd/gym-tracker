@@ -137,14 +137,8 @@ function log() {
 /* progress */
 function body() {
   const has = new Set(DB.exercises.flatMap(x => x.muscles));
-  const R = (m, x, y, w, h, r) => `<rect ${m === 'n' ? 'class="n"' : `class="m${has.has(m) ? ' has' : ''}${selM === m ? ' on' : ''}" data-a="mus" data-m="${m}"`} x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
-  const P = (cx, m, gx, y, w, h, r) => R(m, cx - gx - w, y, w, h, r) + R(m, cx + gx, y, w, h, r);
-  const base = cx => `<circle class="n" cx="${cx}" cy="26" r="16"/>` + R('n', cx - 7, 44, 14, 12, 4) + P(cx, 'shoulders', 34, 58, 20, 24, 10) + P(cx, 'forearms', 40, 134, 14, 50, 7);
-  const f = 90, b = 270;
-  return '<svg class="body" viewBox="0 0 360 346" role="group" aria-label="Muscle map">' +
-    base(f) + P(f, 'chest', 2, 60, 30, 30, 11) + P(f, 'biceps', 38, 86, 16, 44, 8) + R('abs', f - 19, 96, 38, 62, 10) + P(f, 'n', 22, 96, 10, 60, 5) + P(f, 'adductors', 2, 166, 9, 50, 4.5) + P(f, 'quads', 13, 164, 24, 84, 11) + P(f, 'calves', 15, 254, 18, 76, 9) +
-    base(b) + P(b, 'back', 2, 60, 30, 64, 11) + R('back', b - 19, 130, 38, 28, 9) + P(b, 'n', 22, 130, 10, 26, 5) + P(b, 'triceps', 38, 86, 16, 44, 8) + P(b, 'glutes', 2, 162, 33, 34, 12) + P(b, 'hamstrings', 6, 200, 27, 50, 11) + P(b, 'calves', 13, 256, 20, 74, 10) +
-    '<text class="ax" x="90" y="344" text-anchor="middle">FRONT</text><text class="ax" x="270" y="344" text-anchor="middle">BACK</text></svg>';
+  return '<svg class="body" viewBox="0 0 1448 1448" role="group" aria-label="Muscle map, front and back">' +
+    BODY.map(([m, d]) => `<path ${m === 'n' ? 'class="n"' : `class="m${has.has(m) ? ' has' : ''}${selM === m ? ' on' : ''}" data-a="mus" data-m="${m}"`} d="${d}"/>`).join('') + '</svg>';
 }
 function series(id) {
   const pts = []; let anyW = false;

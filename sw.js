@@ -1,6 +1,6 @@
 // Cache-first so the app opens instantly with no signal; the fresh copy is fetched in the
 // background and shows up on the next open. Bump C when the file list changes.
-const C = 'gym-v2', FILES = ['./', 'style.css', 'app.js', 'manifest.json', 'icon.png'];
+const C = 'gym-v3', FILES = ['./', 'style.css', 'body.js', 'app.js', 'manifest.json', 'icon.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
