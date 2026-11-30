@@ -22,7 +22,6 @@ const I = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
   note: '<svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg>',
   pen: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
-  gear: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>',
   grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>',
 };
 
@@ -102,7 +101,7 @@ function merge(d) {
 let tab = 'home', cur = null, dirty = false, selM = null, metric = 'w';
 const calM = new Date(); calM.setDate(1);
 const title = s => s.tags.join(' · ') || 'Workout';
-const head = (t, sub, gear) => `<header><div><p class="sub">${esc(sub)}</p><h1>${t}</h1></div><div class="hbtns">${gear ? `<button class="icon" data-a="settings" aria-label="Settings">${I.gear}</button>` : ''}<button class="icon acc" data-a="new" aria-label="New session">${I.plus}</button></div></header>`;
+const head = (t, sub, plus = true) => `<header><div><p class="sub">${esc(sub)}</p><h1>${t}</h1></div>${plus ? `<button class="icon acc" data-a="new" aria-label="New session">${I.plus}</button>` : ''}</header>`;
 const row = s => `<button class="ses" data-a="open" data-id="${s.id}"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${esc([s.location, s.with && 'with ' + s.with, s.exercises.length + ' exercises'].filter(Boolean).join(' · '))}</small></span>${I.chev}</button>`;
 const EMPTY = '<p class="empty">No sessions yet. Tap + to log your first one.</p>';
 
@@ -119,7 +118,7 @@ function cal() {
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
   const wk = DB.sessions.filter(s => s.date >= ymd(mon)).length;
-  return head('Gym', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), true) +
+  return head('Gym', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })) +
     `<section class="duo"><button class="card stat" data-a="bw"><small>Body weight</small><b>${bw ? fmt(bw.kg) : '–'}<i>kg</i></b><small>${bw ? dfmt(bw.date) : 'Tap to set'}</small></button>
     <div class="card stat"><small>This week</small><b>${wk}<i>${wk === 1 ? 'session' : 'sessions'}</i></b><small>${DB.sessions.length} in total</small></div></section>` +
     cal() + '<h2>Recent</h2>' + (DB.sessions.slice(-4).reverse().map(row).join('') || EMPTY);
@@ -189,9 +188,26 @@ function scrub(e) {
 }
 document.addEventListener('pointermove', scrub); document.addEventListener('pointerdown', scrub);
 
+function settings() {
+  const s = DB.settings;
+  return head('Settings', 'Sync, look and data', false) + `<section class="card"><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <p class="hint" id="sstat">${esc(syncStat())}</p>
+    <div class="g2"><button class="add ghost" data-a="syncNow">Test and back up</button><button class="add ghost" data-a="restore">Restore from Drive</button></div></section>
+    <h2>Accent</h2><section class="card"><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div></section>
+    <h2>Data on this phone</h2><section class="card"><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div>
+    <button class="add ghost" data-a="trash">Deleted sessions</button></section>`;
+}
+function bindSettings() {
+  $('#view .nm').oninput = e => { DB.settings.url = e.target.value.trim(); save(); };
+  $('#view [type=file]').onchange = async e => {
+    try { const n = merge(JSON.parse(await e.target.files[0].text())); toast(`Imported ${n} new sessions`); tab = 'log'; render(); }
+    catch { toast('That file could not be read'); }
+  };
+}
 function render(still) {
   $('#view').classList.toggle('still', !!still); // skip the entrance animation for in-place updates
-  $('#view').innerHTML = { home, log, progress }[tab]();
+  $('#view').innerHTML = { home, log, progress, settings }[tab]();
+  if (tab === 'settings') bindSettings();
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
 }
 
@@ -457,21 +473,6 @@ const A = {
     $('.nm', w).focus();
   },
   bwSave(t) { const w = t.closest('.sheet'), kg = num($('.nm', w).value); if (kg > 0) { setBw(ymd(), kg); persist(); } closeSheet(w); render(); },
-  settings() {
-    const s = DB.settings;
-    const w = sheet(`<h3>Settings</h3><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-      <p class="hint" id="sstat">${esc(syncStat())}</p>
-      <div class="g2"><button class="add ghost" data-a="syncNow">Test and back up</button><button class="add ghost" data-a="restore">Restore from Drive</button></div>
-      <h3>Accent</h3><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div>
-      <h3>Data on this phone</h3><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div>
-      <button class="add ghost" data-a="trash">Deleted sessions</button>
-      <button class="add acc" data-a="closeSheet">Done</button>`);
-    $('.nm', w).oninput = e => { s.url = e.target.value.trim(); save(); };
-    $('[type=file]', w).onchange = async e => {
-      try { const n = merge(JSON.parse(await e.target.files[0].text())); toast(`Imported ${n} new sessions`); closeSheet(w); render(); }
-      catch { toast('That file could not be read'); }
-    };
-  },
   accent(t) { DB.settings.accent = t.dataset.c; save(); applyAccent(); $$('.sw').forEach(b => b.classList.toggle('on', b === t)); },
   async syncNow() {
     if (!DB.settings.url) return toast('Paste the script URL first');
@@ -483,7 +484,7 @@ const A = {
     if (!confirm('Replace everything on this phone with the Drive backup?')) return;
     try {
       const j = await post({ action: 'restore' }); if (!j.backup) throw new Error('No backup found');
-      DB = { ...blank(), ...j.backup, settings: DB.settings, queue: [] }; DB.sessions.forEach(clean); sortSes(); persist(); $$('.sheet').forEach(closeSheet); render(); toast('Restored');
+      DB = { ...blank(), ...j.backup, settings: DB.settings, queue: [] }; DB.sessions.forEach(clean); sortSes(); persist(); render(); toast('Restored');
     } catch (e) { toast('Failed: ' + e.message); }
   },
   async export() {
@@ -495,6 +496,7 @@ const A = {
 document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]'); if (t) A[t.dataset.a]?.(t, e); });
 
 /* ---------- boot ---------- */
+document.addEventListener('gesturestart', e => e.preventDefault());
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
 applyAccent(); DB.sessions.forEach(clean); purge(); sortSes(); render(); flush();

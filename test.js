@@ -72,7 +72,8 @@ assert.deepEqual(DB.trash.map(x => x.id), ['recent']); DB.trash = [];
 // Progress series and every view render without throwing.
 metric = 'w'; assert.deepEqual(series('dips').pts.map(p => p.y), [5, 12.5]);
 metric = '1rm'; assert.equal(series('row').pts[0].y, 60 * (1 + 7 / 30));  // warm-up ignored
-for (const t of ['home', 'log', 'progress']) { tab = t; render(); }
+for (const t of ['home', 'log', 'progress', 'settings']) { tab = t; render(); }
+assert.ok(settings().includes('Deleted sessions') && !home().includes('data-a="settings"'));
 selM = 'back'; assert.ok(progress().includes('Row'));
 assert.ok(body().includes('class="m has on" data-a="mus" data-m="back"') && MUS.every(m => BODY.some(p => p[0] === m))); // every muscle is tappable on the figure
 assert.ok(home().includes('data-a="open"') && log().includes('Upper 2'));
