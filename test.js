@@ -121,6 +121,42 @@ selM = 'back'; assert.ok(progress().includes('Row'));
 assert.ok(body().includes('class="m has on" data-a="mus" data-m="back"') && MUS.every(m => BODY.some(p => p[0] === m))); // every muscle is tappable on the figure
 assert.ok(home().includes('data-a="open"') && log().includes('Upper 2') && log().includes('November 2026</span><span>4 sessions'));
 
+// ----- findings of the December 2026 test round -----
+// Done never deletes an older session, even when emptied by hand; a new one holding only a body weight is kept too.
+openSes(s); const keepEx = s.exercises, keepTags = s.tags; s.exercises = []; s.tags = []; s.note = ''; closeEd();
+assert.ok(DB.sessions.includes(s)); s.exercises = keepEx; s.tags = keepTags;
+A.new(); const bwOnly = cur; A.new(); assert.equal(cur, bwOnly);          // a double tap on + starts one session
+assert.equal(DB.settings.open, bwOnly.id);                                 // remembered for a relaunch mid-session
+cur.bodyweight = 79; closeEd();
+assert.ok(DB.sessions.includes(bwOnly) && DB.bw.some(x => x.kg === 79) && !('draft' in bwOnly) && !('open' in DB.settings));
+openSes(bwOnly); trashCur(); assert.ok(!DB.bw.some(x => x.kg === 79) && DB.trash.includes(bwOnly)); DB.trash = [];
+// Un-picking a routine takes its untouched exercises out again; an edited one stays.
+A.new(); const un = cur; A.tag({ dataset: { t: 'Upper 2' } }); assert.equal(un.exercises.length, 2);
+un.exercises[1].sets[0].r = 99; A.tag({ dataset: { t: 'Upper 2' } });
+assert.deepEqual(un.exercises.map(e => e.exId), ['row']); A.wizBack(); assert.ok(!DB.sessions.includes(un));
+// Import and restore go through fill(): broken items are coerced or skipped, nothing throws, markup cannot run.
+const before = DB.sessions.length;
+assert.equal(merge({ sessions: 'x', bw: [{ date: null, kg: 'x' }, null], exercises: [{ id: 7 }, 5], templates: [{ id: 'tx' }, { id: 'u2', name: 'Upper 2', exIds: ['zzz'] }],
+  trash: [{ id: 'gone', deletedAt: 'x', exercises: [{ exId: 'row', sets: [null] }] }], requests: [{ id: 'r9', text: 3 }] }), 0);
+assert.ok(DB.sessions.length === before && exById('7').name === 'Unnamed' && !DB.templates.some(t => t.id === 'tx' || t.id === 'u2') && DB.trash[0].id === 'gone' && DB.requests.some(r => r.text === '3'));
+assert.ok(!DB.bw.some(x => !x.date || !(x.kg > 0)));
+assert.equal(merge({ sessions: [{ id: '"><img src=x onerror=alert(1)>', start: '<b>', end: 5, with: ['A', 'B'], exercises: 3 }, { id: 'gone' }] }), 1); // a binned id is not brought back
+const evil = DB.sessions.find(x => x.id.includes('img'));
+assert.ok(evil.start === '' && evil.end === '' && evil.with === 'A,B' && !row(evil).includes('<img') && !log().includes('<img'));
+openSes(evil); closeEd();                                                  // opens without throwing
+DB.sessions = DB.sessions.filter(x => x !== evil); DB.trash = []; DB.requests = DB.requests.filter(r => r.id !== 'r9'); DB.exercises = DB.exercises.filter(x => x.id !== '7');
+// A fresh install has empty default routines: importing fills them instead of adding a second copy.
+DB.templates.push({ id: 'te', name: 'Empty', exIds: [] }); fill({ templates: [{ id: 'other', name: 'Empty', exIds: ['row'] }] });
+assert.deepEqual(DB.templates.at(-1), { id: 'te', name: 'Empty', exIds: ['row'] }); DB.templates.pop();
+// In lb, a weight typed back as shown is not a PR.
+assert.ok(!isPR({ w: 60.00127, r: 8 }, { w: 60, r: 8 }) && isPR({ w: 60.00127, r: 9 }, { w: 60, r: 8 }) && isPR({ w: 60.01, r: 1 }, { w: 60, r: 8 }));
+// A day with two sessions opens a list from the month grid.
+calV = 'm'; calD.setFullYear(2026, 10, 30); DB.sessions.push(clean({ id: 'twin', date: '2026-11-30', tags: ['Arms'] })); sortSes();
+assert.ok(cal().includes('data-a="day" data-id="2026-11-30"')); DB.sessions = DB.sessions.filter(x => x.id !== 'twin');
+// A weight chart leaves out a day done without added weight instead of plotting 0.
+DB.sessions.push(clean({ id: 'nw', date: '2026-11-25', exercises: [{ exId: 'dips', sets: [{ w: 0, r: 12 }] }] })); sortSes();
+assert.deepEqual(series('dips', 'w').pts.map(p => p.y), [5, 12.5]); DB.sessions = DB.sessions.filter(x => x.id !== 'nw');
+
 if (fs.existsSync('private/import.json')) {                                // real notes, when present
   DB = blank(); const k = merge(JSON.parse(fs.readFileSync('private/import.json', 'utf8')));
   for (const s of DB.sessions) for (const e of s.exercises) assert.ok(exById(e.exId), 'unknown exercise ' + e.exId);
@@ -128,6 +164,19 @@ if (fs.existsSync('private/import.json')) {                                // re
   DB.sessions.forEach(s => { openSes(s); eventOf(s); }); cur = null;
   console.log('real import ok:', k, 'sessions,', DB.exercises.length, 'exercises,', DB.templates.length, 'routines');
 }
-console.log('all checks passed');
+(async () => {
+  // Sync: an app without sessions never sends a backup (it would replace the Drive copy with nothing),
+  // and with several chunks of calendar events the backup rides on the last one only.
+  let sent = [];
+  globalThis.fetch = async (u, o) => { sent.push(JSON.parse(o.body)); return { json: async () => ({ ok: true, backup: { sessions: [null] } }) }; };
+  const full = DB; DB = blank(); DB.settings.url = 'x';
+  await flush(true); assert.ok(sent.length === 1 && !('backup' in sent[0]));
+  DB = full; DB.settings.url = 'x'; DB.queue = Array.from({ length: 25 }, (_, i) => 'q' + i); sent = [];
+  await flush(true);
+  assert.ok(sent.length === 2 && sent[0].ops.length === 20 && !sent[0].backup && sent[1].backup.sessions.length === DB.sessions.length && !DB.queue.length && !DB.settings.unsynced);
+  // Restore: a backup without usable sessions is refused and the phone keeps its data.
+  const n0 = DB.sessions.length; await A.restore(); assert.ok(n0 > 0 && DB.sessions.length === n0);
+  console.log('all checks passed');
+})().catch(e => { console.error(e); process.exit(1); });
 `;
 vm.runInThisContext(fs.readFileSync(__dirname + '/body.js', 'utf8') + fs.readFileSync(__dirname + '/app.js', 'utf8') + tests, { filename: 'app.js' });

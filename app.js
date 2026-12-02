@@ -36,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.11.30-13'; // shown in Settings > About; bump with each release
+const VERSION = '2026.12.01-1'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -49,8 +49,13 @@ const ACC = ['#d4ff3a', '#ff7a1a', '#4da3ff', '#ff4d6d', '#f2f2f2'];
 /* ---------- storage ---------- */
 // shortcut: whole DB in one localStorage key (5 MB cap, roughly 10+ years of logs); move to IndexedDB if an export nears 4 MB.
 const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], trash: [], requests: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
-let DB = blank();
-try { DB = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
+const arr = v => Array.isArray(v) ? v : [], txt = v => v == null ? '' : String(v);
+// Stored data is read here and checked item by item by fill() at boot.
+// Data that cannot be read is set aside under another key, so the next save does not wipe it.
+let DB = blank(), RAW = {};
+{ const raw = localStorage.getItem(KEY); try { RAW = JSON.parse(raw) || {}; } catch { try { localStorage.setItem(KEY + '.bad', raw); } catch { } } }
+if (RAW.settings && typeof RAW.settings === 'object' && !Array.isArray(RAW.settings)) Object.assign(DB.settings, RAW.settings);
+DB.settings.url = txt(DB.settings.url); DB.queue = arr(RAW.queue).map(String);
 let saveT;
 const persist = () => { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch { toast('Storage full. Export a backup.'); } };
 const save = () => { clearTimeout(saveT); saveT = setTimeout(persist, 250); };
@@ -82,20 +87,29 @@ function best(exId, c) {
   for (const s of DB.sessions) {
     if (s === c || sesKey(s) > sesKey(c)) continue;
     for (const e of s.exercises) if (e.exId === exId) for (const x of e.sets)
-      if (!x.warm && x.r > 0 && (!b || x.w > b.w || (x.w === b.w && x.r > b.r))) b = { w: x.w, r: x.r };
+      if (!x.warm && x.r > 0 && (!b || beats(x, b))) b = { w: x.w, r: x.r };
   }
   return b;
 }
-const isPR = (x, b) => DB.settings.pr !== false && !!b && !x.warm && x.r > 0 && (x.w > b.w || (x.w === b.w && x.r > b.r));
+// .005 kg of tolerance: a weight typed in lb does not convert back to exactly the stored kg.
+const beats = (x, b) => x.w > b.w + .005 || (x.w > b.w - .005 && x.r > b.r);
+const isPR = (x, b) => DB.settings.pr !== false && !!b && !x.warm && x.r > 0 && beats(x, b);
 
 const GYM = { 'FitX Perlach': 'FitX Neuperlach', Putzbrunn: 'FitX Neuperlach' }; // same gym under three names
-// Imported files are untrusted: coerce shapes before they reach the UI.
+const DATE = /^\d{4}-\d\d-\d\d$/, TIME = /^\d\d:\d\d$/;
+// Stored, imported and restored sessions are untrusted: coerce every field before it reaches the UI.
 function clean(s) {
-  s.tags = Array.isArray(s.tags) ? s.tags.map(String) : [];
-  s.exercises = (Array.isArray(s.exercises) ? s.exercises : []).filter(e => e && e.exId);
-  for (const e of s.exercises) e.sets = (Array.isArray(e.sets) ? e.sets : []).map(x => ({ w: num(x.w), r: Math.round(num(x.r)), note: String(x.note || ''), warm: !!x.warm }));
-  s.date = /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : ymd();
-  s.location = GYM[s.location] || s.location || '';
+  s.tags = arr(s.tags).map(String);
+  s.exercises = arr(s.exercises).filter(e => e && e.exId != null);
+  for (const e of s.exercises) {
+    e.exId = String(e.exId); e.note = txt(e.note); e.bench = txt(e.bench);
+    e.sets = arr(e.sets).filter(Boolean).map(x => ({ w: num(x.w), r: Math.round(num(x.r)), note: txt(x.note), warm: !!x.warm }));
+  }
+  s.date = DATE.test(s.date) ? s.date : ymd();
+  for (const k of ['start', 'end']) s[k] = TIME.test(s[k]) ? s[k] : '';
+  for (const k of ['location', 'with', 'note', 'water']) s[k] = txt(s[k]);
+  s.location = GYM[s.location] || s.location;
+  s.bodyweight = num(s.bodyweight) || null;
   return s;
 }
 // One-time: turn Upper / Legs / Full Body into routines, filled from the latest session logged under that name.
@@ -109,20 +123,38 @@ function seedRoutines() {
   });
   if (DB.sessions.length) DB.settings.seeded = true;
 }
-function merge(d) {
-  let n = 0;
-  for (const k of ['exercises', 'templates', 'sessions']) {
-    const have = new Set(DB[k].map(x => x.id));
-    for (const x of d[k] || []) if (x && x.id && !have.has(x.id)) {
-      if (k === 'sessions') { clean(x); n++; }
-      if (k === 'exercises') x.muscles = (x.muscles || []).filter(m => MUS.includes(m));
+// Everything that enters the app passes through here: stored data at start, an imported file, a Drive restore.
+// Items are added by id; anything malformed is skipped or coerced, so a bad file cannot break a screen.
+// Returns the sessions it added.
+function fill(d) {
+  d = d && typeof d === 'object' ? d : {};
+  const add = [];
+  for (const k of ['exercises', 'templates', 'sessions', 'trash', 'requests']) {
+    const ses = k === 'sessions' || k === 'trash', have = new Set((ses ? [...DB.sessions, ...DB.trash] : DB[k]).map(x => x.id));
+    for (const x of arr(d[k])) {
+      if (!x || typeof x !== 'object' || x.id == null || have.has(x.id = String(x.id))) continue;
+      have.add(x.id);
+      if (k === 'exercises') { x.name = txt(x.name).trim() || 'Unnamed'; x.muscles = arr(x.muscles).filter(m => MUS.includes(m)); }
+      if (k === 'templates') {
+        x.name = txt(x.name).trim(); x.exIds = arr(x.exIds).map(String);
+        const t = DB.templates.find(t => t.name === x.name); // the same routine under another id, e.g. a default made on a fresh install
+        if (t && !t.exIds.length) t.exIds = x.exIds;
+        if (t || !x.name) continue;
+      }
+      if (ses) { clean(x); if (k === 'trash') x.deletedAt = +x.deletedAt || Date.now(); else add.push(x); }
+      if (k === 'requests') { x.text = txt(x.text); x.at = +x.at || Date.now(); }
       DB[k].push(x);
     }
   }
-  for (const b of d.bw || []) setBw(b.date, num(b.kg));
-  for (const s of d.sessions || []) if (s.bodyweight) setBw(s.date, num(s.bodyweight));
-  sortSes(); seedRoutines(); persist();
-  return n;
+  for (const b of arr(d.bw)) if (b && DATE.test(b.date) && num(b.kg) > 0) setBw(b.date, num(b.kg));
+  sortSes();
+  return add;
+}
+function merge(d) {
+  const add = fill(d);
+  for (const s of add) if (s.bodyweight) setBw(s.date, s.bodyweight);
+  seedRoutines(); persist();
+  return add.length;
 }
 
 /* ---------- views ---------- */
@@ -130,15 +162,16 @@ let tab = 'home', cur = null, dirty = false, selM = null, sp = '';
 const calD = new Date(); let calV = ['w', 'm', 'y'].includes(DB.settings.calv) ? DB.settings.calv : 'm'; // calendar anchor day and view
 const title = s => s.tags.join(' · ') || 'Workout';
 const head = (t, sub, plus = true) => `<header><div>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}<h1>${t}</h1></div>${plus ? `<button class="icon acc" data-a="new" aria-label="New session">${I.plus}</button>` : ''}</header>`;
-const row = s => `<button class="ses" data-a="open" data-id="${s.id}"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${esc([s.location, s.with && 'with ' + s.with, s.exercises.length + ' exercises'].filter(Boolean).join(' · '))}</small></span>${I.chev}</button>`;
+const row = s => `<button class="ses" data-a="open" data-id="${esc(s.id)}"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${esc([s.location, s.with && 'with ' + s.with, s.exercises.length + ' exercises'].filter(Boolean).join(' · '))}</small></span>${I.chev}</button>`;
 const EMPTY = '<p class="empty">No sessions yet</p>';
 
 // Home calendar: week, month or year, each with its own gym-day count.
 const cal = () => `<section class="card cal">${calIn()}</section>`;
 function calIn() {
   const today = ymd(), by = {}, y = calD.getFullYear(), m = calD.getMonth(), mon3 = d => d.toLocaleDateString('en-GB', { month: 'short' });
-  DB.sessions.forEach(s => by[s.date] = s);
-  const cell = (k, d) => by[k] ? `<button class="on${k === today ? ' today' : ''}" data-a="open" data-id="${by[k].id}" aria-label="${d}, ${esc(title(by[k]))}">${d}</button>` : `<i class="${k === today ? 'today' : ''}">${d}</i>`;
+  DB.sessions.forEach(s => (by[s.date] ||= []).push(s));
+  // a day with two sessions opens a short list instead of only the last one
+  const cell = (k, d) => by[k] ? `<button class="on${k === today ? ' today' : ''}" data-a="${by[k][1] ? 'day' : 'open'}" data-id="${esc(by[k][1] ? k : by[k][0].id)}" aria-label="${d}, ${esc(by[k].map(title).join(', '))}">${d}</button>` : `<i class="${k === today ? 'today' : ''}">${d}</i>`;
   const dow = `<div class="dow">${'MTWTFSS'.split('').map(d => `<i>${d}</i>`).join('')}</div>`;
   let ttl, from, to, grid;
   if (calV === 'w') {
@@ -146,7 +179,7 @@ function calIn() {
     from = ymd(a); to = ymd(z);
     ttl = `${a.getDate()}${a.getMonth() !== z.getMonth() ? ' ' + mon3(a) : ''} – ${z.getDate()} ${mon3(z)} ${z.getFullYear()}`;
     grid = dow + `<div class="days">${ds.map(d => cell(ymd(d), d.getDate())).join('')}</div>` +
-      DB.sessions.filter(s => s.date >= from && s.date <= to).map(s => `<button class="wl" data-a="open" data-id="${s.id}"><b>${day(s.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</b><span>${esc([title(s), s.location].filter(Boolean).join(' · '))}</span></button>`).join('');
+      DB.sessions.filter(s => s.date >= from && s.date <= to).map(s => `<button class="wl" data-a="open" data-id="${esc(s.id)}"><b>${day(s.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</b><span>${esc([title(s), s.location].filter(Boolean).join(' · '))}</span></button>`).join('');
   } else if (calV === 'y') {
     from = y + '-01-01'; to = y + '-12-31'; ttl = String(y);
     const n = range(0, 11).map(i => new Set(DB.sessions.filter(s => s.date.startsWith(`${y}-${pad(i + 1)}`)).map(s => s.date)).size), max = Math.max(1, ...n);
@@ -162,7 +195,8 @@ function calIn() {
 }
 function home() {
   const bw = DB.bw.at(-1), mon = new Date(); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
-  const wk = DB.sessions.filter(s => s.date >= ymd(mon)).length, goal = DB.settings.goal;
+  const sun = new Date(mon); sun.setDate(sun.getDate() + 6);
+  const wk = DB.sessions.filter(s => s.date >= ymd(mon) && s.date <= ymd(sun)).length, goal = DB.settings.goal;
   return head('Gym', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })) +
     `<section class="duo"><button class="card stat" data-a="bw"><small>Body weight</small><b>${bw ? fw(bw.kg) : '–'}<i>${U()}</i></b><small>${bw ? dfmt(bw.date) : ''}</small></button>
     <div class="card stat"><small>This week</small><b>${wk}<i>${goal ? '/ ' + goal : wk === 1 ? 'session' : 'sessions'}</i></b>${goal ? `<span class="bar"><i style="width:${Math.min(100, wk / goal * 100)}%"></i></span>` : `<small>${DB.sessions.length} in total</small>`}</div></section>` +
@@ -194,7 +228,8 @@ function series(id, m = metricOf(id)) {
     anyW = anyW || sets.some(x => x.w > 0); pts.push({ d: s.date, sets });
   }
   const f = !anyW ? x => x.r : m === 'w' ? x => toU(x.w) : x => toU(x.w) * (1 + x.r / 30); // Epley estimate
-  return { unit: anyW ? U() : 'reps', pts: pts.map(p => ({ d: p.d, y: Math.max(...p.sets.map(f)) })) };
+  // on a weight chart, a day done without added weight is left out instead of plotted as 0
+  return { unit: anyW ? U() : 'reps', pts: pts.filter(p => !anyW || p.sets.some(x => x.w > 0)).map(p => ({ d: p.d, y: Math.max(...p.sets.map(f)) })) };
 }
 const charts = {};
 function chart(id, pts, unit) {
@@ -214,7 +249,7 @@ function chart(id, pts, unit) {
 function pcard(id, name, pts, unit, m) {
   const a = pts[0], z = pts.at(-1), diff = z ? z.y - a.y : 0;
   const sum = pts.length > 1 ? `${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${unit} over ${pts.length} sessions` : '';
-  return `<section class="card pc"><div class="pch"><div><b>${esc(name)}</b><small class="tip" data-d="${esc(sum)}">${esc(sum)}</small></div><div class="big">${z ? fmt(z.y) : '–'}<i>${unit}</i></div></div>${m ? `<div class="seg sm">${[['w', 'Top weight'], ['1rm', 'Est. 1RM']].map(([k, l]) => `<button class="${m === k ? 'on' : ''}" data-a="metric" data-id="${id}" data-k="${k}">${l}</button>`).join('')}</div>` : ''}${chart(id, pts, unit)}</section>`;
+  return `<section class="card pc"><div class="pch"><div><b>${esc(name)}</b><small class="tip" data-d="${esc(sum)}">${esc(sum)}</small></div><div class="big">${z ? fmt(z.y) : '–'}<i>${unit}</i></div></div>${m ? `<div class="seg sm">${[['w', 'Top weight'], ['1rm', 'Est. 1RM']].map(([k, l]) => `<button class="${m === k ? 'on' : ''}" data-a="metric" data-id="${esc(id)}" data-k="${k}">${l}</button>`).join('')}</div>` : ''}${chart(id, pts, unit)}</section>`;
 }
 function exCard(x) { const r = series(x.id); return pcard(x.id, x.name, r.pts, r.unit, r.unit === 'reps' ? '' : metricOf(x.id)); }
 function progress() {
@@ -225,8 +260,14 @@ function progress() {
     .sort((a, b) => b.n - a.n).map(c => exCard(c.x)).join('');
   return out + (cards || '<p class="empty">Nothing logged yet</p>');
 }
+let scr; // the chart showing a picked point
 function scrub(e) {
-  const c = e.target.closest?.('.chart'); if (!c) return;
+  const c = e.target.closest?.('.chart');
+  if (c !== scr && scr?.isConnected) { // touching anywhere else puts the last chart back: summary line, dot on the latest point
+    const o = charts[scr.dataset.c], [x, y] = o.xy.at(-1), tip = $('.tip', scr.closest('.card'));
+    $('.dot', scr).setAttribute('cx', x); $('.dot', scr).setAttribute('cy', y); $('.cross', scr).style.opacity = ''; tip.textContent = tip.dataset.d;
+  }
+  if (!(scr = c)) return;
   const o = charts[c.dataset.c], r = c.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * 320;
   let i = 0; o.xy.forEach((p, k) => { if (Math.abs(p[0] - px) < Math.abs(o.xy[i][0] - px)) i = k; });
   const [x, y] = o.xy[i], dot = $('.dot', c), cr = $('.cross', c);
@@ -250,30 +291,31 @@ function exList(q) {
   const n = {}; q = q.trim().toLowerCase();
   DB.sessions.forEach(s => new Set(s.exercises.map(e => e.exId)).forEach(id => n[id] = (n[id] || 0) + 1));
   return DB.exercises.filter(x => x.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name))
-    .map(x => `<button class="rw" data-a="editEx" data-id="${x.id}"><span><b>${esc(x.name)}</b><small>${esc(x.muscles.join(', ') || 'no muscles set')} · ${n[x.id] || 0} sessions</small></span>${I.chev}</button>`).join('') || '<p class="empty">No matches</p>';
+    .map(x => `<button class="rw" data-a="editEx" data-id="${esc(x.id)}"><span><b>${esc(x.name)}</b><small>${esc(x.muscles.join(', ') || 'no muscles set')} · ${n[x.id] || 0} ${n[x.id] === 1 ? 'session' : 'sessions'}</small></span>${I.chev}</button>`).join('') || '<p class="empty">No matches</p>';
 }
+let rqT = ''; // a change request being written: survives leaving the page
 const SP = {
   '': s => head('Settings', '', false) +
     `<section class="card rows">${rw('requests', 'Change requests', DB.requests.length ? DB.requests.length + ' open' : '', 'note')}</section>
-    <h2>Training</h2><section class="card rows">${rw('training', 'Goal and units', (s.goal ? s.goal + ' a week · ' : '') + U(), 'target')}${rw('prog', 'Progress and PRs', (s.metric === '1rm' ? 'Est. 1RM' : 'Top weight') + (s.pr === false ? '' : ' · PRs on'), 'chart')}</section>
+    <h2>Training</h2><section class="card rows">${rw('training', 'Goal and units', (s.goal ? s.goal + ' a week · ' : '') + U(), 'target')}${rw('prog', 'Progress and PRs', s.metric === '1rm' ? 'Est. 1RM' : 'Top weight', 'chart')}</section>
     <h2>Your lists</h2><section class="card rows">${rw('exercises', 'Exercises', DB.exercises.length, 'dumb')}${rw('routines', 'Routines', DB.templates.length, 'list')}${rw('places', 'Gyms and partners', tally('location').length + ' · ' + tally('with').length, 'pin')}</section>
-    <h2>App</h2><section class="card rows">${rw('sync', 'Google sync', !s.url ? 'Off' : s.err ? 'Error' : 'Connected', 'sync')}${rw('look', 'Appearance', '', 'half')}${rw('data', 'Data', '', 'db')}${rw('about', 'About', '', 'info')}</section><p class="ver">Version ${VERSION}</p>`,
-  requests: s => shead('Change requests') + `<section class="card"><label>New request<textarea class="rq" rows="3" placeholder="Write or dictate a request"></textarea></label>
+    <h2>App</h2><section class="card rows">${rw('sync', 'Google sync', !s.url ? 'Off' : s.err ? 'Error' : s.lastSync ? 'Connected' : 'Not synced', 'sync')}${rw('look', 'Appearance', '', 'half')}${rw('data', 'Data', '', 'db')}${rw('about', 'About', '', 'info')}</section><p class="ver">Version ${VERSION}</p>`,
+  requests: s => shead('Change requests') + `<section class="card"><label>New request<textarea class="rq" rows="3">${esc(rqT)}</textarea></label>
     <button class="add acc" data-a="rqAdd">Save request</button>
-    ${[...DB.requests].reverse().map(r => `<div class="rqi"><span><b>${esc(r.text)}</b><small>${new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></span><button class="icon sm" data-a="rqDel" data-id="${r.id}" aria-label="Delete request">${I.x}</button></div>`).join('')}</section>`,
+    ${[...DB.requests].reverse().map(r => `<div class="rqi"><span><b>${esc(r.text)}</b><small>${new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></span><button class="icon sm" data-a="rqDel" data-id="${esc(r.id)}" aria-label="Delete request">${I.x}</button></div>`).join('')}</section>`,
   training: s => shead('Goal and units') + `<h2>Weekly goal</h2><section class="card"><div class="stp"><button class="icon" data-a="goal" data-d="-1" aria-label="Fewer">${I.minus}</button><b>${s.goal ? s.goal + (s.goal === 1 ? ' session a week' : ' sessions a week') : 'Off'}</b><button class="icon" data-a="goal" data-d="1" aria-label="More">${I.plus}</button></div></section>
     <h2>Units</h2><section class="card">${seg('unit', [['kg', 'Kilograms'], ['lb', 'Pounds']], U())}</section>`,
   prog: s => shead('Progress and PRs') + `<h2>Default chart</h2><section class="card">${seg('metric', [['w', 'Top weight'], ['1rm', 'Est. 1RM']], s.metric || 'w')}</section>
     <h2>Records</h2><section class="card rows">${tg('pr', 'PR badges')}</section>`,
   exercises: () => shead('Exercises') + `<input class="xq" placeholder="Search ${DB.exercises.length} exercises" autocomplete="off"><section class="card rows xl">${exList('')}</section>`,
-  routines: () => shead('Routines') + `<section class="card rows">${DB.templates.map(t => `<button class="rw" data-a="tplEdit" data-id="${t.id}"><span><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join('')}</section><button class="add ghost" data-a="newTpl">+ New routine</button>`,
+  routines: () => shead('Routines') + `<section class="card rows">${DB.templates.map(t => `<button class="rw" data-a="tplEdit" data-id="${esc(t.id)}"><span><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join('')}</section><button class="add ghost" data-a="newTpl">+ New routine</button>`,
   places: () => shead('Gyms and partners') + ['location', 'with'].map(f => `<h2>${f === 'with' ? 'Partners' : 'Gyms'}</h2><section class="card rows">${tally(f).map(([v, n]) => `<button class="rw" data-a="rename" data-f="${f}" data-v="${esc(v)}"><span><b>${esc(v)}</b></span><small>${n}×</small>${I.pen}</button>`).join('') || '<p class="empty sm">None yet</p>'}</section>`).join(''),
   sync: s => shead('Google sync') + `<section class="card"><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <p class="hint" id="sstat">${esc(syncStat())}</p>
-    <div class="g2"><button class="add ghost" data-a="syncNow">Test and back up</button><button class="add ghost" data-a="restore">Restore from Drive</button></div></section>
+    <div class="g2"><button class="add ghost" data-a="syncNow">Back up now</button><button class="add ghost" data-a="restore">Restore</button></div></section>
     <h2>What gets synced</h2><section class="card rows">${tg('cal', 'Calendar events')}${tg('bak', 'Drive backup')}</section>
     <h2>Event title</h2><section class="card rows">${[['a', 'Gym · Upper 2'], ['b', 'Upper 2 @ FitX Neuperlach'], ['c', 'Gym']].map(([v, l]) => pick('title', v, l, (s.title || 'a') === v)).join('')}</section>
-    <button class="add ghost" data-a="calPast">Add ${DB.sessions.filter(x => !x.app).length} past sessions to calendar</button>`,
+    ${DB.sessions.some(x => !x.app) ? `<button class="add ghost" data-a="calPast">Add ${DB.sessions.filter(x => !x.app).length} past sessions to calendar</button>` : ''}`,
   look: s => shead('Appearance') + `<h2>Accent colour</h2><section class="card"><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div></section>`,
   data: () => shead('Data') + `<section class="card"><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div></section>
     <section class="card rows" style="margin-top:10px"><button class="rw" data-a="trash"><span><b>Deleted sessions</b></span><small>${DB.trash.length || ''}</small>${I.chev}</button></section>`,
@@ -282,18 +324,20 @@ const SP = {
 };
 const settings = () => (SP[sp] || SP[''])(DB.settings);
 function bindSettings() {
-  const v = $('#view'), u = $('.nm', v), f = $('[type=file]', v), q = $('.xq', v);
-  if (u) u.oninput = e => { DB.settings.url = e.target.value.trim(); save(); };
+  const v = $('#view'), u = $('.nm', v), f = $('[type=file]', v), q = $('.xq', v), r = $('.rq', v);
+  if (u) u.oninput = e => { DB.settings.url = e.target.value.trim(); save(); $('#sstat').textContent = syncStat(); };
+  if (r) r.oninput = () => rqT = r.value;
   if (f) f.onchange = async e => {
-    try { const n = merge(JSON.parse(await e.target.files[0].text())); toast(`Imported ${n} new sessions`); tab = 'log'; render(); }
-    catch { toast('That file could not be read'); }
+    const was = JSON.stringify(DB); // a file that fails half-way must leave nothing behind
+    try { const d = JSON.parse(await e.target.files[0].text()); if (!d || typeof d !== 'object' || Array.isArray(d)) throw 0; const n = merge(d); toast(`Imported ${n} new ${n === 1 ? 'session' : 'sessions'}`); tab = 'log'; render(); }
+    catch { DB = JSON.parse(was); toast('That file could not be read'); }
   };
   if (q) q.oninput = () => $('.xl', v).innerHTML = exList(q.value);
 }
 // Settings navigation. Timing and keyframes follow the Ionic framework's iOS page transition:
 // 540 ms on cubic-bezier(.32,.72,0,1); the sub-page slides over from 99.5%; the list underneath sits at
 // -33% and 80% opacity; the title fades; the back label travels about 100 px instead of riding the page.
-const NAV = { duration: 540, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'both' };
+const NAV = { duration: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 540, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'both' };
 let rootY = 0, swipe = null, moving = false;
 function ghost(top) {
   const g = $('#view').cloneNode(true);
@@ -321,13 +365,16 @@ function go(p, back) {
 // Swipe right on a settings sub-page to go back. The page under the finger is moved, never replaced,
 // until the gesture ends (replacing the touched element mid-gesture ends the touch on iOS).
 addEventListener('touchstart', e => {
-  swipe = tab === 'settings' && sp && !moving && !cur && !$('.sheet') && !$('.dlg') && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  if (swipe?.g) return; // a second finger must not drop a swipe that is under way (it left the page stuck half-way)
+  const t = e.touches[0]; // not from inside a text field: dragging there selects text
+  swipe = tab === 'settings' && sp && !moving && !cur && !$('.sheet') && !$('.dlg') && e.touches.length === 1 && !e.target.closest?.('input, textarea') ? { id: t.identifier, x: t.clientX, y: t.clientY } : null;
 }, { passive: true });
 addEventListener('touchmove', e => {
   if (!swipe) return;
-  const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, v = $('#view'), W = innerWidth;
+  const t = [...e.touches].find(t => t.identifier === swipe.id); if (!t) return;
+  const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, v = $('#view'), W = innerWidth;
   if (!swipe.g) {
-    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return swipe = null; // it is a scroll
+    if (Math.abs(dy) > 10 && Math.abs(dx) < 2 * Math.abs(dy)) return swipe = null; // a scroll or a diagonal drag
     if (dx < 10) return;
     const g = swipe.g = document.createElement('main'); // the Settings list, shown underneath
     g.className = 'pgl'; g.innerHTML = SP[''](DB.settings); g.style.top = -rootY + 'px';
@@ -340,11 +387,13 @@ addEventListener('touchmove', e => {
   v.style.transform = `translateX(${d}px)`; swipe.g.style.transform = `translateX(${-33 * (1 - k)}%)`; swipe.g.style.opacity = .8 + .2 * k;
   swipe.t.style.opacity = swipe.b.style.opacity = 1 - k; swipe.b.style.transform = `translateX(${(124 - W) * k}px)`;
 }, { passive: false });
-const swipeEnd = () => {
+const swipeEnd = e => {
+  if (swipe && [...e.touches].some(t => t.identifier === swipe.id)) return; // another finger lifted, the swipe goes on
   const s = swipe, v = $('#view'), W = innerWidth; swipe = null;
   if (!s?.g) return;
   // Ionic's rule: finish when flicked right or dragged past half; the time left depends on the speed, capped at 540 ms.
-  const k = s.d / W, vel = s.v || 0, done = vel >= 0 && (vel > .2 || s.d > W / 2), end = done ? 1 : 0, miss = (done ? 1 - k : k) * W;
+  // A flick also needs 60 px of travel, so a small sideways twitch does not leave the page.
+  const k = s.d / W, vel = s.v || 0, done = vel >= 0 && ((vel > .2 && s.d > 60) || s.d > W / 2), end = done ? 1 : 0, miss = (done ? 1 - k : k) * W;
   const o = { ...NAV, duration: miss > 5 ? Math.max(120, Math.min(miss / Math.max(Math.abs(vel), .001), 540)) : 0 }, from = sp;
   const a = [v.animate({ transform: [v.style.transform, `translateX(${end * W}px)`] }, o),
     s.g.animate({ transform: [s.g.style.transform, `translateX(${-33 * (1 - end)}%)`], opacity: [s.g.style.opacity, .8 + .2 * end] }, o),
@@ -377,7 +426,7 @@ function opts(f) {
 const topGym = () => tally('location')[0]?.[0] || '';
 const setOpts = f => { const o = $('#o-' + f); if (o) o.innerHTML = opts(f); };
 const F = {
-  when: () => `<div class="g3" id="when"><label>Date<button class="field" data-a="pickDate">${dfmt(cur.date)}</button></label><label>In<button class="field" data-a="pickTime" data-k="start">${cur.start || '–'}</button></label><label>Out<button class="field${cur.end ? '' : ' ph'}" data-a="pickTime" data-k="end">${cur.end || plus90(cur.start || hm())}</button></label></div>`,
+  when: () => `<div class="g3" id="when"><label>Date<button class="field" data-a="pickDate">${dfmt(cur.date)}</button></label><label>In<button class="field" data-a="pickTime" data-k="start">${cur.start || '–'}</button></label><label>Out<button class="field${cur.end ? '' : ' ph'}" data-a="pickTime" data-k="end">${cur.end || (cur.start ? plus90(cur.start) : '–')}</button></label></div>`,
   where: () => `<label>Gym<input class="ans" data-s="location" value="${esc(cur.location)}" placeholder="Add a gym" autocomplete="off"></label><div class="opts" id="o-location">${opts('location')}</div>`,
   who: () => `<label>With<input class="ans" data-s="with" value="${esc(cur.with)}" placeholder="Add names" autocomplete="off"></label><div class="opts" id="o-with">${opts('with')}</div>`,
   what: () => '<h3>Routines</h3><div class="chips" id="rts"></div><h3>Muscle groups</h3><div class="chips" id="tags"></div>',
@@ -385,14 +434,16 @@ const F = {
 // New sessions are created one question at a time; wiz is the current step, -1 means the full editor.
 const STEPS = [['when', 'When are you training?'], ['where', 'Where are you training?'], ['who', 'Who are you training with?'], ['what', 'What are you hitting?']];
 let wiz = -1;
-function showEd() { const ed = $('#ed'); ed.hidden = false; ed.scrollTop = 0; requestAnimationFrame(() => ed.classList.add('show')); }
+// The open session is remembered, so a relaunch mid-session reopens it.
+function showEd() { const ed = $('#ed'); DB.settings.open = cur.id; save(); ed.hidden = false; ed.scrollTop = 0; requestAnimationFrame(() => ed.classList.add('show')); }
 function renderWiz() {
   const [k, q] = STEPS[wiz];
   $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="wizBack">${wiz ? 'Back' : 'Cancel'}</button><div class="dots">${STEPS.map((_, i) => `<i class="${i <= wiz ? 'on' : ''}"></i>`).join('')}</div><span></span></div>
     <div class="edbody wiz"><h1>${q}</h1>${F[k]()}<button class="add acc" data-a="wizNext">${wiz === STEPS.length - 1 ? 'Start logging' : 'Continue'}</button></div>`;
   renderTags(); $('#ed').scrollTop = 0;
 }
-function openSes(s) { cur = s; dirty = false; wiz = -1; renderEd(); showEd(); }
+// A session still marked open was never closed (the app was reloaded mid-session): it counts as changed, so it syncs on Done.
+function openSes(s) { cur = s; dirty = DB.settings.open === s.id; wiz = -1; renderEd(); showEd(); }
 function renderEd() {
   const s = cur;
   $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="delSes">Delete</button><b id="edt"></b><button class="txt acc" data-a="closeEd">Done</button></div><div class="edbody">
@@ -400,7 +451,7 @@ function renderEd() {
     <div id="exs"></div><div id="load"></div>
     <button class="add" data-a="addEx">${I.plus}Add exercise</button>
     <h3>Extras</h3>
-    <div class="g2"><label>Water<input data-s="water" value="${esc(s.water)}" placeholder="e.g. 2 l"></label><label>Body weight<input data-s="bodyweight" inputmode="decimal" value="${s.bodyweight ? fw(s.bodyweight) : ''}" placeholder="${U()}"></label></div>
+    <div class="g2"><label>Water<input data-s="water" value="${esc(s.water)}"></label><label>Body weight<input data-s="bodyweight" inputmode="decimal" value="${s.bodyweight ? fw(s.bodyweight) : ''}" placeholder="${U()}"></label></div>
     <label style="margin-top:14px">Session notes<textarea data-s="note" rows="2">${esc(s.note)}</textarea></label></div>`;
   renderTags(); renderExs();
   dragInit($('#exs'), '.ex', o => { cur.exercises = o.map(i => cur.exercises[i]); touch(); renderExs(); });
@@ -429,7 +480,7 @@ function renderLoad() {
   if (!box) return;
   if (!cur.exercises.length && base.length) {
     const p = DB.sessions.findLast(s => s !== cur && s.exercises.length && base.every(t => s.tags.includes(t)));
-    if (p) h = `<button class="add ghost" data-a="loadLast" data-id="${p.id}">Load last ${esc(base.join(' + '))} · ${dfmt(p.date)} · ${p.exercises.length} exercises</button>`;
+    if (p) h = `<button class="add ghost" data-a="loadLast" data-id="${esc(p.id)}">Load last ${esc(base.join(' + '))} · ${dfmt(p.date)} · ${p.exercises.length} exercises</button>`;
   }
   box.innerHTML = h;
 }
@@ -454,15 +505,18 @@ $('#ed').addEventListener('input', e => {
   } else if (d.e) cur.exercises[+ex.dataset.i][d.e] = t.value;
   else if (d.f) {
     const st = t.closest('.set'), x = cur.exercises[+ex.dataset.i], set = x.sets[+st.dataset.si];
-    set[d.f] = d.f === 'note' ? t.value : d.f === 'r' ? Math.round(num(t.value)) : fromU(num(t.value));
+    if (d.f === 'w') { const kg = fromU(num(t.value)); if (fw(kg) !== fw(set.w)) set.w = kg; } // retyping the number shown (lb is rounded) must not shift the stored kg
+    else set[d.f] = d.f === 'note' ? t.value : Math.round(num(t.value));
     if (d.f !== 'note') st.classList.toggle('pr', isPR(set, best(x.exId, cur)));
   }
   touch();
 });
+const bare = s => !s.exercises.length && !s.tags.length && !s.note && !s.water && !s.bodyweight;
 function closeEd() {
   const s = cur, ed = $('#ed');
-  if (!s.exercises.length && !s.tags.length && !s.note) DB.sessions = DB.sessions.filter(x => x !== s); // untouched session: discard
+  if (s.draft && bare(s)) DB.sessions = DB.sessions.filter(x => x !== s); // a new session with nothing in it: discard. An older one is never dropped here.
   else if (s.bodyweight && DB.sessions.includes(s)) setBw(s.date, s.bodyweight);
+  delete s.draft; delete DB.settings.open;
   if (dirty) { DB.settings.unsynced = true; if (s.app) enqueue(s.id); }
   cur = null; sortSes(); persist();
   ed.classList.remove('show'); setTimeout(() => { if (!cur) ed.hidden = true; }, 450);
@@ -503,12 +557,17 @@ function dragInit(list, sel, done) {
 /* ---------- sheets ---------- */
 function sheet(html, cls = '') {
   const w = document.createElement('div'); w.className = 'sheet ' + cls;
-  w.innerHTML = `<div class="bd" data-a="closeSheet"></div><div class="panel">${html}</div>`;
+  w.innerHTML = `<div class="bd" data-a="closeSheet"></div><div class="panel" role="dialog" aria-modal="true">${html}</div>`;
   document.body.append(w); requestAnimationFrame(() => w.classList.add('show'));
   return w;
 }
 function closeSheet(w) { w.classList.remove('show'); setTimeout(() => w.remove(), 400); w.onclose?.(); }
-function refresh() { $$('.sheet').forEach(s => s.redraw?.()); if (cur) { renderTags(); renderExs(); } else render(); }
+function refresh() {
+  $$('.sheet').forEach(s => s.redraw?.());
+  if (cur) { renderTags(); return renderExs(); }
+  const q = $('#view .xq')?.value; render(true);
+  if (q) { $('#view .xq').value = q; $('#view .xl').innerHTML = exList(q); } // keep the exercise search as it was
+}
 
 // Bottom-sheet wheel picker: iOS opens its own date and time pickers in the middle of the screen.
 function wheel(title, cols, onSet, clearable) {
@@ -518,21 +577,22 @@ function wheel(title, cols, onSet, clearable) {
   w.read = () => els.map(el => Math.round(el.scrollTop / H)); w.onSet = onSet;
 }
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-function setWhen(k, v) { cur[k] = v; touch(); const g = $('#when'); if (g) g.outerHTML = F.when(); metaSum(); }
+function setWhen(k, v) { cur[k] = v; touch(); const g = $('#when'); if (g) g.outerHTML = F.when(); metaSum(); renderExs(); } // "Last done" and PR badges depend on the date
 function ask(msg, ok = 'OK', danger) {
   return new Promise(res => {
-    const w = document.createElement('div'); w.className = 'dlg';
-    w.innerHTML = `<div class="bd"></div><div class="box" role="alertdialog"><p>${esc(msg)}</p><div class="g2"><button class="add ghost" data-v="">Cancel</button><button class="add ${danger ? 'danger' : 'acc'}" data-v="1">${esc(ok)}</button></div></div>`;
+    const w = document.createElement('div'), at = Date.now(); w.className = 'dlg';
+    w.innerHTML = `<div class="bd"></div><div class="box" role="alertdialog" aria-modal="true"><p>${esc(msg)}</p><div class="g2"><button class="add ghost" data-v="">Cancel</button><button class="add ${danger ? 'danger' : 'acc'}" data-v="1">${esc(ok)}</button></div></div>`;
     document.body.append(w); requestAnimationFrame(() => w.classList.add('show'));
     w.onclick = e => {
-      const b = e.target.closest('[data-v]'); if (!b && !e.target.classList.contains('bd')) return;
+      const b = e.target.closest('[data-v]'); if ((!b && !e.target.classList.contains('bd')) || Date.now() - at < 350) return; // 350 ms: the second tap of a double tap must not answer the question
       w.classList.remove('show'); setTimeout(() => w.remove(), 300); res(!!b?.dataset.v);
     };
   });
 }
 function trashCur() {
   DB.sessions = DB.sessions.filter(x => x !== cur);
-  if (cur.exercises.length || cur.tags.length || cur.note) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
+  if (!bare(cur)) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
+  if (cur.bodyweight) DB.bw = DB.bw.filter(b => b.date !== cur.date || b.kg !== cur.bodyweight); // its body weight goes with it
   dirty = true; closeEd(); // closeEd queues the calendar event removal
 }
 let pickCb;
@@ -547,21 +607,24 @@ function picker(cb, has) {
     const list = DB.exercises.filter(x => !has.includes(x.id) && x.name.toLowerCase().includes(q))
       .sort((a, b) => (hit(b) - hit(a)) || (used[b.id] || '').localeCompare(used[a.id] || ''));
     $('.plist', w).innerHTML = (q && !DB.exercises.some(x => x.name.toLowerCase() === q) ? `<button class="prow new" data-a="create" data-n="${esc(raw)}">${I.plus}<b>Create “${esc(raw)}”</b></button>` : '') +
-      list.map(x => `<div class="prow"><button data-a="pick" data-id="${x.id}"><span><b>${esc(x.name)}</b><small>${x.muscles.join(', ') || 'no muscles set'}</small></span></button><button class="icon sm" data-a="editEx" data-id="${x.id}" aria-label="Edit exercise">${I.pen}</button></div>`).join('');
+      list.map(x => `<div class="prow"><button data-a="pick" data-id="${esc(x.id)}"><span><b>${esc(x.name)}</b><small>${x.muscles.join(', ') || 'no muscles set'}</small></span></button><button class="icon sm" data-a="editEx" data-id="${esc(x.id)}" aria-label="Edit exercise">${I.pen}</button></div>`).join('');
   })();
   inp.oninput = w.redraw; inp.focus();
 }
 function exSheet(x) {
   const w = sheet(`<h3>Exercise</h3><label>Name<input class="nm" value="${esc(x.name)}"></label><p class="hint" style="margin-top:16px">Muscles</p>
     <div class="chips">${MUS.map(m => `<button class="chip${x.muscles.includes(m) ? ' on' : ''}" data-a="exMus" data-m="${m}" style="text-transform:capitalize">${m}</button>`).join('')}</div>
-    <div class="chips"><button class="chip${x.bw ? ' on' : ''}" data-a="exBw">Body-weight exercise</button></div>
     <div class="g2"><button class="add ghost" data-a="exMerge">Merge into…</button><button class="add danger" data-a="exDel">Delete</button></div><button class="add acc" data-a="closeSheet">Done</button>`);
-  w.x = x; $('.nm', w).oninput = e => { x.name = e.target.value.trim() || x.name; save(); };
-  w.onclose = refresh;
+  w.x = x;
+  w.onclose = () => { // the new name is taken on close, and only if no other exercise has it
+    const v = $('.nm', w).value.trim();
+    if (v && v !== x.name) { if (DB.exercises.some(e => e !== x && e.name.toLowerCase() === v.toLowerCase())) toast('That name is already used'); else { x.name = v; save(); } }
+    refresh();
+  };
 }
 function tplSheet(t, isNew) {
   const old = t.name;
-  const w = sheet(`<h3>${isNew ? 'New routine' : 'Edit routine'}</h3><label>Name<input class="nm" value="${esc(t.name)}" placeholder="e.g. Upper 2"></label>
+  const w = sheet(`<h3>${isNew ? 'New routine' : 'Edit routine'}</h3><label>Name<input class="nm" value="${esc(t.name)}"></label>
     <div class="tlist"></div><button class="add ghost" data-a="tplAdd">+ Add exercise</button>
     <div class="g2"><button class="add danger" data-a="tplDel">Delete routine</button><button class="add acc" data-a="closeSheet">Done</button></div>`, 'tall');
   w.t = t;
@@ -570,15 +633,15 @@ function tplSheet(t, isNew) {
   $('.nm', w).oninput = e => t.name = e.target.value;
   w.onclose = () => {
     t.name = t.name.trim();
-    const clash = BASE.includes(t.name) || DB.templates.some(x => x !== t && x.name === t.name);
+    const low = t.name.toLowerCase(), clash = BASE.some(b => b.toLowerCase() === low) || DB.templates.some(x => x !== t && x.name.toLowerCase() === low);
     if (clash) toast('That name is already used');
     if (w.gone || ((!t.name || clash) && isNew)) DB.templates = DB.templates.filter(x => x !== t);
     else if (!t.name || clash) t.name = old;
     else {
-      if (old && old !== t.name) DB.sessions.forEach(s => s.tags = s.tags.map(x => x === old ? t.name : x));
-      if (isNew && cur && !cur.tags.includes(t.name)) { cur.tags.push(t.name); dirty = true; }
+      if (old && old !== t.name) [...DB.sessions, ...DB.trash].forEach(s => s.tags = s.tags.map(x => x === old ? t.name : x));
+      if (isNew && cur && !cur.tags.includes(t.name)) { cur.tags.push(t.name); loadTpl(t); dirty = true; }
     }
-    save(); if (cur) renderTags(); else render(true);
+    save(); if (cur) { renderTags(); renderExs(); } else render(true);
   };
 }
 
@@ -598,19 +661,25 @@ let flushing = false; const again = new Set();
 function enqueue(id) { if (!DB.settings.url || DB.settings.cal === false) return; DB.queue = DB.queue.filter(x => x !== id).concat(id); if (flushing) again.add(id); }
 async function post(body) {
   // text/plain keeps this a "simple" request, which Apps Script web apps need (no CORS preflight).
-  const r = await fetch(DB.settings.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
-  const j = await r.json(); if (!j.ok) throw new Error(j.error || 'Script error');
+  // 60 s limit: a request that never answers would otherwise block every later sync.
+  const r = await fetch(DB.settings.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) })
+    .catch(e => { throw new Error(e.name === 'TimeoutError' ? 'Google took too long to answer' : 'Could not reach the script'); });
+  const j = await r.json().catch(() => { throw new Error('Unexpected answer. Check the script URL.'); });
+  if (!j.ok) throw new Error(j.error || 'Script error');
   return j;
 }
 async function flush(force) {
   if (!DB.settings.url || flushing || (!force && !DB.queue.length && !DB.settings.unsynced)) return;
   flushing = true; again.clear();
-  const ids = DB.queue.slice(0, 20), { settings, queue, ...backup } = DB; // 20 events per call keeps Google's script well inside its limits
-  const ops = ids.map(id => { const s = DB.sessions.find(x => x.id === id); return s ? eventOf(s) : { op: 'delete', id }; });
+  if (DB.settings.cal === false) DB.queue = []; // calendar switched off: events still waiting are not sent
+  const ids = DB.queue.slice(0, 20), last = DB.queue.length <= 20, { settings, queue, ...backup } = DB; // 20 events per call keeps Google's script well inside its limits
   try {
-    await post({ ops, ...(settings.bak !== false && { backup }) });
+    const ops = ids.map(id => { const s = DB.sessions.find(x => x.id === id); return s ? eventOf(s) : { op: 'delete', id }; });
+    // The backup goes with the last chunk only, and never from an app without sessions:
+    // a new phone must not replace a full Drive backup with an empty one.
+    await post({ ops, ...(last && settings.bak !== false && DB.sessions.length && { backup }) });
     DB.queue = DB.queue.filter(id => !ids.includes(id) || again.has(id));
-    DB.settings.lastSync = Date.now(); DB.settings.err = ''; DB.settings.unsynced = false;
+    DB.settings.lastSync = Date.now(); DB.settings.err = ''; if (last) DB.settings.unsynced = false;
   } catch (e) { DB.settings.err = String(e.message || e); if (force) throw e; }
   finally { flushing = false; persist(); }
   if (DB.queue.length && !DB.settings.err) return flush(force); // next chunk
@@ -618,18 +687,21 @@ async function flush(force) {
 addEventListener('online', () => flush());
 const syncStat = () => {
   const s = DB.settings;
-  return !s.url ? 'Not connected. Calendar events and Drive backups are off.'
+  return !s.url ? 'Not connected'
     : (s.lastSync ? 'Last synced ' + new Date(s.lastSync).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not synced yet') +
     (DB.queue.length ? ` · ${DB.queue.length} waiting` : '') + (s.err ? ` · last error: ${s.err}` : '');
 };
 
 /* ---------- actions ---------- */
 const exI = t => +t.closest('.ex').dataset.i;
+// Add a routine's exercises to the open session, each prefilled from the last time it was done.
+const loadTpl = tp => { for (const id of tp.exIds) if (exById(id) && !cur.exercises.some(e => e.exId === id)) cur.exercises.push(entry(id, cur)); };
 const A = {
   tab(t) { tab = t.dataset.tab; sp = ''; render(); scrollTo(0, 0); },
   sp(t) { if (t.dataset.p) t.classList.add('hit'); go(t.dataset.p, !t.dataset.p); },
   new() {
-    const s = { id: uid('s'), app: true, date: ymd(), start: hm(), end: '', location: topGym(), with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
+    if (cur) return; // a double tap on + must not start two sessions
+    const s = { id: uid('s'), app: true, draft: true, date: ymd(), start: hm(), end: '', location: topGym(), with: '', follow: false, tags: [], note: '', water: '', bodyweight: null, exercises: [] };
     DB.sessions.push(s); cur = s; dirty = true; wiz = 0; renderWiz(); showEd();
   },
   pickTime(t) {
@@ -637,7 +709,7 @@ const A = {
     wheel(k === 'end' ? 'Clock out' : 'Clock in', [{ items: range(0, 23).map(pad), at: h }, { items: range(0, 59).map(pad), at: m }], v => setWhen(k, v ? pad(v[0]) + ':' + pad(v[1]) : ''), k === 'end');
   },
   pickDate() {
-    const [y, m, d] = cur.date.split('-').map(Number), y0 = 2025, ys = range(y0, new Date().getFullYear() + 1);
+    const [y, m, d] = cur.date.split('-').map(Number), y0 = Math.min(y, 2025), ys = range(y0, new Date().getFullYear() + 1); // from the session's own year, so an older date is not moved
     wheel('Date', [{ items: range(1, 31), at: d - 1 }, { items: range(0, 11).map(i => new Date(2000, i, 1).toLocaleDateString('en-GB', { month: 'short' })), at: m - 1 }, { items: ys, at: Math.max(0, y - y0) }],
       v => { const yy = ys[Math.min(v[2], ys.length - 1)], mm = Math.min(v[1], 11); setWhen('date', `${yy}-${pad(mm + 1)}-${pad(Math.min(v[0] + 1, new Date(yy, mm + 1, 0).getDate()))}`); }); // 31 Feb -> last day of Feb
   },
@@ -648,18 +720,20 @@ const A = {
     if (wiz > 0) { wiz--; return renderWiz(); }
     cur.exercises = []; cur.tags = []; cur.note = ''; dirty = false; closeEd(); // cancel: nothing is kept or synced
   },
-  open(t) { openSes(DB.sessions.find(s => s.id === t.dataset.id)); },
+  open(t) { const s = DB.sessions.find(s => s.id === t.dataset.id); if (!s) return; $$('.sheet').forEach(closeSheet); openSes(s); },
+  day(t) { sheet(`<h3>${dfmt(t.dataset.id)}</h3>` + DB.sessions.filter(s => s.date === t.dataset.id).map(row).join('')); },
   closeEd, closeSheet(t) { closeSheet(t.closest('.sheet')); },
   async delSes() { if (await ask('Delete this session?', 'Delete', true)) trashCur(); },
   trash() {
     purge();
+    const left = s => Math.max(1, Math.ceil(30 - (Date.now() - s.deletedAt) / 864e5));
     const w = sheet('<h3>Deleted sessions</h3><div class="tl"></div><button class="add acc" data-a="closeSheet">Done</button>');
-    (w.redraw = () => $('.tl', w).innerHTML = [...DB.trash].reverse().map(s => `<div class="ses"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${s.exercises.length} exercises · ${Math.max(1, Math.ceil(30 - (Date.now() - s.deletedAt) / 864e5))} days left</small></span><button class="chip sm" data-a="untrash" data-id="${s.id}">Restore</button></div>`).join('') || '<p class="empty">Empty</p>')();
+    (w.redraw = () => $('.tl', w).innerHTML = [...DB.trash].reverse().map(s => `<div class="ses"><span class="dt"><b>${day(s.date).getDate()}</b><small>${day(s.date).toLocaleDateString('en-GB', { month: 'short' })}</small></span><span class="mid"><b>${esc(title(s))}</b><small>${s.exercises.length} exercises · ${left(s)} ${left(s) === 1 ? 'day' : 'days'} left</small></span><button class="chip sm" data-a="untrash" data-id="${esc(s.id)}">Restore</button></div>`).join('') || '<p class="empty">Empty</p>')();
   },
   untrash(t) {
     const s = DB.trash.find(x => x.id === t.dataset.id); if (!s) return;
     DB.trash = DB.trash.filter(x => x !== s); delete s.deletedAt;
-    DB.sessions.push(s); sortSes(); if (s.app) enqueue(s.id); // puts the calendar event back
+    DB.sessions.push(s); sortSes(); if (s.bodyweight) setBw(s.date, s.bodyweight); if (s.app) enqueue(s.id); // puts the calendar event back
     persist(); flush(); t.closest('.sheet').redraw(); render(); toast('Session restored');
   },
   calNav(t) {
@@ -682,7 +756,11 @@ const A = {
   tag(t) {
     const n = t.dataset.t, on = !cur.tags.includes(n), tp = DB.templates.find(x => x.name === n);
     cur.tags = on ? [...cur.tags, n] : cur.tags.filter(x => x !== n);
-    if (on && tp) for (const id of tp.exIds) if (exById(id) && !cur.exercises.some(e => e.exId === id)) cur.exercises.push(entry(id, cur));
+    if (on && tp) loadTpl(tp);
+    else if (tp) { // un-picking a routine takes its exercises out again, except ones already edited or shared with another picked routine
+      const keep = new Set(cur.tags.flatMap(x => DB.templates.find(r => r.name === x)?.exIds || []));
+      cur.exercises = cur.exercises.filter(e => !tp.exIds.includes(e.exId) || keep.has(e.exId) || JSON.stringify(e) !== JSON.stringify(entry(e.exId, cur)));
+    }
     touch(); renderTags(); renderExs();
   },
   follow() { cur.follow = !cur.follow; touch(); renderTags(); },
@@ -697,11 +775,10 @@ const A = {
   create(t) { const x = { id: uid('ex'), name: t.dataset.n, muscles: [], bw: false }; DB.exercises.push(x); closeSheet(t.closest('.sheet')); pickCb(x.id); exSheet(x); },
   editEx(t) { exSheet(exById(t.dataset.id)); },
   exMus(t) { const x = t.closest('.sheet').x, m = t.dataset.m; x.muscles = x.muscles.includes(m) ? x.muscles.filter(k => k !== m) : [...x.muscles, m]; t.classList.toggle('on'); save(); },
-  exBw(t) { const x = t.closest('.sheet').x; x.bw = !x.bw; t.classList.toggle('on'); save(); },
   newTpl() { const t = { id: uid('t'), name: '', exIds: cur ? cur.exercises.map(e => e.exId) : [] }; DB.templates.push(t); tplSheet(t, true); },
   tpls() {
     if (DB.templates.length === 1) return tplSheet(DB.templates[0]);
-    sheet('<h3>Routines</h3>' + DB.templates.map(t => `<button class="ses" data-a="tplOpen" data-id="${t.id}"><span class="mid"><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join(''));
+    sheet('<h3>Routines</h3>' + DB.templates.map(t => `<button class="ses" data-a="tplOpen" data-id="${esc(t.id)}"><span class="mid"><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join(''));
   },
   tplOpen(t) { closeSheet(t.closest('.sheet')); tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
   tplAdd(t) { const w = t.closest('.sheet'); picker(id => { w.t.exIds.push(id); save(); w.redraw(); }, w.t.exIds); },
@@ -720,18 +797,21 @@ const A = {
   bwSave(t) { const w = t.closest('.sheet'), kg = fromU(num($('.nm', w).value)); if (kg > 0) { setBw(ymd(), kg); persist(); } closeSheet(w); render(); },
   rqAdd() {
     const text = $('#view .rq').value.trim(); if (!text) return toast('Write the request first');
-    DB.requests.push({ id: uid('r'), text, at: Date.now() }); DB.settings.unsynced = true; persist(); render(true); flush(); toast('Request saved');
+    DB.requests.push({ id: uid('r'), text, at: Date.now() }); rqT = ''; DB.settings.unsynced = true; persist(); render(true); flush(); toast('Request saved');
   },
   async rqDel(t) {
     if (!await ask('Delete this request?', 'Delete', true)) return;
     DB.requests = DB.requests.filter(r => r.id !== t.dataset.id); DB.settings.unsynced = true; persist(); render(true); flush();
   },
   setv(t) { const k = t.dataset.k; DB.settings[k] = t.dataset.v; save(); render(true); },
-  tg(t) { const k = t.dataset.k; DB.settings[k] = DB.settings[k] === false; save(); render(true); }, // these switches default to on
+  tg(t) { // these switches default to on
+    const k = t.dataset.k; DB.settings[k] = DB.settings[k] === false;
+    save(); render(true);
+  },
   goal(t) { DB.settings.goal = Math.max(0, Math.min(7, (DB.settings.goal || 0) + +t.dataset.d)); save(); render(true); },
   tplEdit(t) { tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
   rename(t) {
-    const w = sheet(`<h3>Rename</h3><label>Name<input class="nm" value="${esc(t.dataset.v)}" autocomplete="off"></label><p class="hint">Use an existing name to merge.</p><button class="add acc" data-a="renameSave">Save</button>`);
+    const w = sheet(`<h3>Rename</h3><label>Name<input class="nm" value="${esc(t.dataset.v)}" autocomplete="off"></label><button class="add acc" data-a="renameSave">Save</button>`);
     w.f = t.dataset.f; w.v = t.dataset.v;
   },
   renameSave(t) {
@@ -750,7 +830,12 @@ const A = {
     picker(async id => {
       const into = exById(id);
       if (!await ask(`Merge "${x.name}" into "${into.name}"?`, 'Merge', true)) return;
-      for (const s of [...DB.sessions, ...DB.trash]) for (const e of s.exercises) if (e.exId === x.id) e.exId = id;
+      for (const s of [...DB.sessions, ...DB.trash]) {
+        let one = s.exercises.find(e => e.exId === id); // a session that has both keeps one entry with all the sets
+        for (const e of s.exercises.filter(e => e.exId === x.id)) {
+          if (one) { one.sets.push(...e.sets); s.exercises.splice(s.exercises.indexOf(e), 1); } else { e.exId = id; one = e; }
+        }
+      }
       for (const tp of DB.templates) tp.exIds = [...new Set(tp.exIds.map(i => i === x.id ? id : i))];
       DB.exercises = DB.exercises.filter(e => e !== x); DB.settings.unsynced = true; persist(); closeSheet(w);
     }, [x.id]);
@@ -775,15 +860,19 @@ const A = {
   accent(t) { DB.settings.accent = t.dataset.c; save(); applyAccent(); $$('.sw').forEach(b => b.classList.toggle('on', b === t)); },
   async syncNow() {
     if (!DB.settings.url) return toast('Paste the script URL first');
-    try { await flush(true); toast('Synced and backed up'); } catch (e) { toast('Failed: ' + e.message); }
+    if (flushing) return toast('Still syncing…');
+    try { await flush(true); toast(DB.sessions.length ? 'Synced and backed up' : 'Connected'); } catch (e) { toast('Failed: ' + e.message); }
     const st = $('#sstat'); if (st) st.textContent = syncStat();
   },
   async restore() {
     if (!DB.settings.url) return toast('Paste the script URL first');
-    if (!await ask('Replace everything on this phone with the Drive backup?', 'Replace', true)) return;
     try {
-      const j = await post({ action: 'restore' }); if (!j.backup) throw new Error('No backup found');
-      DB = { ...blank(), ...j.backup, settings: DB.settings, queue: [] }; DB.sessions.forEach(clean); sortSes(); persist(); render(); toast('Restored');
+      // The backup is fetched and counted first, and nothing is replaced unless it holds sessions.
+      toast('Checking the backup…');
+      const b = (await post({ action: 'restore' })).backup, n = arr(b?.sessions).filter(x => x && x.id != null).length;
+      if (!n) throw new Error('No backup found');
+      if (!await ask(`Replace everything on this phone with the Drive backup of ${n} ${n === 1 ? 'session' : 'sessions'}?`, 'Replace', true)) return;
+      DB = { ...blank(), settings: { ...DB.settings, seeded: true } }; fill(b); persist(); render(); toast('Restored'); // seeded: a backup already holds the routines as the owner left them
     } catch (e) { toast('Failed: ' + e.message); }
   },
   async export() {
@@ -792,18 +881,20 @@ const A = {
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
   },
 };
-document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]'); if (t) A[t.dataset.a]?.(t, e); });
+// A sheet that is sliding away takes no more taps: a double tap on a row must not act twice.
+document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]'); if (t && !t.closest('.sheet:not(.show)')) A[t.dataset.a]?.(t, e); });
 
 /* ---------- boot ---------- */
 document.addEventListener('gesturestart', e => e.preventDefault());
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
-applyAccent(); [...DB.sessions, ...DB.trash].forEach(clean); purge(); sortSes(); seedRoutines(); render(); flush();
+applyAccent(); fill(RAW); RAW = null; purge(); seedRoutines(); render(); flush();
+{ const o = DB.sessions.find(s => s.id === DB.settings.open); if (o) openSes(o); } // closed or reloaded mid-session: carry on where it stopped
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker; let had = !!sw.controller, upT;
   sw.register('sw.js').catch(() => { });
   // A newer version arrived in the background: reload, unless a session or sheet is open (then it applies on the next open).
-  const fresh = () => { clearTimeout(upT); upT = setTimeout(() => { if (!cur && !$('.sheet')) { persist(); location.reload(); } }, 1500); };
+  const fresh = () => { clearTimeout(upT); upT = setTimeout(() => { if (!cur && !$('.sheet') && !rqT) { persist(); location.reload(); } }, 1500); };
   sw.addEventListener('message', e => { if (e.data === 'updated') { toast('Updating…'); fresh(); } else if (e.data === 'current') toast('You have the latest version'); else if (e.data === 'offline') toast('No connection'); });
   sw.addEventListener('controllerchange', () => { if (had) fresh(); had = true; });
 }
