@@ -156,6 +156,13 @@ assert.ok(cal().includes('data-a="day" data-id="2026-11-30"')); DB.sessions = DB
 // A weight chart leaves out a day done without added weight instead of plotting 0.
 DB.sessions.push(clean({ id: 'nw', date: '2026-11-25', exercises: [{ exId: 'dips', sets: [{ w: 0, r: 12 }] }] })); sortSes();
 assert.deepEqual(series('dips', 'w').pts.map(p => p.y), [5, 12.5]); DB.sessions = DB.sessions.filter(x => x.id !== 'nw');
+// Entries nobody would miss go at once, with no question and no bin: a session just started with nothing typed,
+// an exercise still exactly as prefilled. Anything typed into, and any older session, still asks and goes to the bin.
+A.new(); const jn = cur; A.tag({ dataset: { t: 'Upper 2' } }); assert.ok(junk(jn) && fresh(jn.exercises[0], jn) && !junk(s));
+A.rmEx({ closest: () => ({ dataset: { i: '0' } }) }); assert.equal(jn.exercises.length, 1);  // untouched: removed without the question
+jn.exercises[0].sets[0].r = 77; assert.ok(!junk(jn) && !fresh(jn.exercises[0], jn));
+jn.exercises = [entry('row', jn)]; A.delSes();
+assert.ok(cur === null && !DB.sessions.includes(jn) && !DB.trash.includes(jn));
 
 if (fs.existsSync('private/import.json')) {                                // real notes, when present
   DB = blank(); const k = merge(JSON.parse(fs.readFileSync('private/import.json', 'utf8')));

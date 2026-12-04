@@ -8,7 +8,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 button,input,textarea{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;transition:transform .15s var(--ease),background .2s,border-color .2s,color .2s}
 button:active{transform:scale(.96)}
-button>svg,.grip>svg,.ck>svg,.ti>svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button>svg,.grip>svg,.ck>svg,.ti>svg,.pn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 small{color:var(--dim);font-size:13px}
 i{font-style:normal}
 
@@ -155,6 +155,12 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .bench input{width:56px;margin:0;padding:6px;text-align:center;font-size:15px;background:var(--s2);border-color:transparent}
 .ex textarea{margin-top:10px;font-size:14px;background:var(--s2);border-color:transparent;padding:10px 12px;min-height:40px}
 
+/* iOS hands a swipe that reaches the end of a sheet or the editor to the page behind; that page then keeps the
+   next swipes too and the list seems frozen. Scrolling stays inside the layer on top, and the page behind is locked. */
+#ed,.panel,.wheel .col{overscroll-behavior:contain}
+html:has(.sheet,.dlg,#ed.show){overflow:hidden}
+.bd{touch-action:none}
+
 /* ---------- sheets ---------- */
 .sheet{position:fixed;inset:0;z-index:30}
 .bd{position:absolute;inset:0;background:rgba(0,0,0,.62);opacity:0;transition:opacity .3s}
@@ -192,6 +198,10 @@ textarea{resize:none;field-sizing:content;min-height:46px}
 .pc{margin-bottom:10px}
 .pch{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .pch b{display:block}
+.pn{display:block;text-align:left}
+.pn span{white-space:nowrap}
+.pn svg{display:inline;width:14px;height:14px;margin-left:7px;vertical-align:-1px;color:var(--mut)}
+.pn:active{transform:none;opacity:.6}
 .big{font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chart{display:block;width:100%;height:auto;margin-top:10px;touch-action:pan-y;overflow:visible}
 .chart .g{stroke:var(--line);stroke-width:1}

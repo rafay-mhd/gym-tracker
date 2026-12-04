@@ -36,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.12.01-1'; // shown in Settings > About; bump with each release
+const VERSION = '2026.12.02-1'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -247,9 +247,9 @@ function chart(id, pts, unit) {
     <text class="ax" x="0" y="${H - 5}">${dfmt(pts[0].d)}</text><text class="ax" x="${W}" y="${H - 5}" text-anchor="end">${dfmt(pts.at(-1).d)}</text></svg>`;
 }
 function pcard(id, name, pts, unit, m) {
-  const a = pts[0], z = pts.at(-1), diff = z ? z.y - a.y : 0;
+  const a = pts[0], z = pts.at(-1), diff = z ? z.y - a.y : 0, cut = name.lastIndexOf(' ') + 1; // the pen stays on the line of the name's last word
   const sum = pts.length > 1 ? `${diff >= 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${unit} over ${pts.length} sessions` : '';
-  return `<section class="card pc"><div class="pch"><div><b>${esc(name)}</b><small class="tip" data-d="${esc(sum)}">${esc(sum)}</small></div><div class="big">${z ? fmt(z.y) : '–'}<i>${unit}</i></div></div>${m ? `<div class="seg sm">${[['w', 'Top weight'], ['1rm', 'Est. 1RM']].map(([k, l]) => `<button class="${m === k ? 'on' : ''}" data-a="metric" data-id="${esc(id)}" data-k="${k}">${l}</button>`).join('')}</div>` : ''}${chart(id, pts, unit)}</section>`;
+  return `<section class="card pc"><div class="pch"><div>${id === 'bw' ? `<b>${esc(name)}</b>` : `<button class="pn" data-a="editEx" data-id="${esc(id)}" aria-label="Edit ${esc(name)}"><b>${esc(name.slice(0, cut))}<span>${esc(name.slice(cut))}${I.pen}</span></b></button>`}<small class="tip" data-d="${esc(sum)}">${esc(sum)}</small></div><div class="big">${z ? fmt(z.y) : '–'}<i>${unit}</i></div></div>${m ? `<div class="seg sm">${[['w', 'Top weight'], ['1rm', 'Est. 1RM']].map(([k, l]) => `<button class="${m === k ? 'on' : ''}" data-a="metric" data-id="${esc(id)}" data-k="${k}">${l}</button>`).join('')}</div>` : ''}${chart(id, pts, unit)}</section>`;
 }
 function exCard(x) { const r = series(x.id); return pcard(x.id, x.name, r.pts, r.unit, r.unit === 'reps' ? '' : metricOf(x.id)); }
 function progress() {
@@ -512,6 +512,12 @@ $('#ed').addEventListener('input', e => {
   touch();
 });
 const bare = s => !s.exercises.length && !s.tags.length && !s.note && !s.water && !s.bodyweight;
+// Entries nobody would miss are removed at once: no question, no bin.
+// An exercise entry counts when it holds nothing, or when it sits in a session that was just started and is still exactly what the app filled in.
+const blankEx = e => !e.note && e.sets.every(x => !x.w && !x.r && !x.note);
+const fresh = (e, s) => blankEx(e) || (!!s.draft && JSON.stringify(e) === JSON.stringify(entry(e.exId, s)));
+// A session counts when it was just started and nothing was typed into it, or when it holds nothing at all.
+const junk = s => s.draft ? !s.note && !s.water && !s.bodyweight && s.exercises.every(e => fresh(e, s)) : bare(s);
 function closeEd() {
   const s = cur, ed = $('#ed');
   if (s.draft && bare(s)) DB.sessions = DB.sessions.filter(x => x !== s); // a new session with nothing in it: discard. An older one is never dropped here.
@@ -565,7 +571,8 @@ function closeSheet(w) { w.classList.remove('show'); setTimeout(() => w.remove()
 function refresh() {
   $$('.sheet').forEach(s => s.redraw?.());
   if (cur) { renderTags(); return renderExs(); }
-  const q = $('#view .xq')?.value; render(true);
+  const q = $('#view .xq')?.value, x = $('#view .scroll')?.scrollLeft; render(true);
+  if (x) $('#view .scroll').scrollLeft = x; // Progress: keep the muscle row where it was
   if (q) { $('#view .xq').value = q; $('#view .xl').innerHTML = exList(q); } // keep the exercise search as it was
 }
 
@@ -591,7 +598,7 @@ function ask(msg, ok = 'OK', danger) {
 }
 function trashCur() {
   DB.sessions = DB.sessions.filter(x => x !== cur);
-  if (!bare(cur)) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
+  if (!junk(cur)) { cur.deletedAt = Date.now(); DB.trash.push(cur); }
   if (cur.bodyweight) DB.bw = DB.bw.filter(b => b.date !== cur.date || b.kg !== cur.bodyweight); // its body weight goes with it
   dirty = true; closeEd(); // closeEd queues the calendar event removal
 }
@@ -627,7 +634,7 @@ function tplSheet(t, isNew) {
   const w = sheet(`<h3>${isNew ? 'New routine' : 'Edit routine'}</h3><label>Name<input class="nm" value="${esc(t.name)}"></label>
     <div class="tlist"></div><button class="add ghost" data-a="tplAdd">+ Add exercise</button>
     <div class="g2"><button class="add danger" data-a="tplDel">Delete routine</button><button class="add acc" data-a="closeSheet">Done</button></div>`, 'tall');
-  w.t = t;
+  w.t = t; w.isNew = isNew;
   (w.redraw = () => $('.tlist', w).innerHTML = t.exIds.map((id, i) => `<div class="trow" data-i="${i}"><span class="grip" data-grip>${I.grip}</span><b>${esc(exById(id)?.name || 'Unknown')}</b><button class="icon sm" data-a="tplRm" aria-label="Remove">${I.x}</button></div>`).join(''))();
   dragInit($('.tlist', w), '.trow', o => { t.exIds = o.map(i => t.exIds[i]); save(); w.redraw(); });
   $('.nm', w).oninput = e => t.name = e.target.value;
@@ -723,7 +730,7 @@ const A = {
   open(t) { const s = DB.sessions.find(s => s.id === t.dataset.id); if (!s) return; $$('.sheet').forEach(closeSheet); openSes(s); },
   day(t) { sheet(`<h3>${dfmt(t.dataset.id)}</h3>` + DB.sessions.filter(s => s.date === t.dataset.id).map(row).join('')); },
   closeEd, closeSheet(t) { closeSheet(t.closest('.sheet')); },
-  async delSes() { if (await ask('Delete this session?', 'Delete', true)) trashCur(); },
+  async delSes() { if (junk(cur) || await ask('Delete this session?', 'Delete', true)) trashCur(); },
   trash() {
     purge();
     const left = s => Math.max(1, Math.ceil(30 - (Date.now() - s.deletedAt) / 864e5));
@@ -766,7 +773,7 @@ const A = {
   follow() { cur.follow = !cur.follow; touch(); renderTags(); },
   loadLast(t) { const seen = new Set(); cur.exercises = DB.sessions.find(s => s.id === t.dataset.id).exercises.filter(e => !seen.has(e.exId) && seen.add(e.exId)).map(e => entry(e.exId, cur)); touch(); renderExs(); },
   addEx() { picker(id => { cur.exercises.push(entry(id, cur)); touch(); renderExs(); }, cur.exercises.map(e => e.exId)); },
-  async rmEx(t) { const i = exI(t); if (!await ask(`Remove ${exById(cur.exercises[i].exId)?.name || 'this exercise'} from this session?`, 'Remove', true)) return; cur.exercises.splice(i, 1); touch(); renderExs(); },
+  async rmEx(t) { const e = cur.exercises[exI(t)]; if (!fresh(e, cur) && !await ask(`Remove ${exById(e.exId)?.name || 'this exercise'} from this session?`, 'Remove', true)) return; cur.exercises.splice(cur.exercises.indexOf(e), 1); touch(); renderExs(); },
   addSet(t) { const s = cur.exercises[exI(t)].sets; s.push({ ...(s.at(-1) || { w: 0, r: 0 }), note: '', warm: false }); touch(); renderExs(); },
   rmSet(t) { cur.exercises[exI(t)].sets.splice(+t.closest('.set').dataset.si, 1); touch(); renderExs(); },
   warm(t) { const s = cur.exercises[exI(t)].sets[+t.closest('.set').dataset.si]; s.warm = !s.warm; touch(); renderExs(); },
@@ -783,7 +790,8 @@ const A = {
   tplOpen(t) { closeSheet(t.closest('.sheet')); tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
   tplAdd(t) { const w = t.closest('.sheet'); picker(id => { w.t.exIds.push(id); save(); w.redraw(); }, w.t.exIds); },
   tplRm(t) { const w = t.closest('.sheet'); w.t.exIds.splice(+t.closest('.trow').dataset.i, 1); save(); w.redraw(); },
-  async tplDel(t) { const w = t.closest('.sheet'); if (!await ask('Delete this routine?', 'Delete', true)) return; w.gone = true; closeSheet(w); },
+  // a new or empty routine goes without a question
+  async tplDel(t) { const w = t.closest('.sheet'); if (!w.isNew && w.t.exIds.length && !await ask('Delete this routine?', 'Delete', true)) return; w.gone = true; closeSheet(w); },
   mus(t) {
     const x = $('.scroll').scrollLeft; selM = selM === t.dataset.m ? null : t.dataset.m; render(true);
     const sc = $('.scroll'), on = $('.on', sc); sc.scrollLeft = x; // keep the chip row where it was
@@ -841,9 +849,11 @@ const A = {
     }, [x.id]);
   },
   async exDel(t) {
-    const w = t.closest('.sheet'), x = w.x;
-    if ([...DB.sessions, ...DB.trash].some(s => s.exercises.some(e => e.exId === x.id))) return toast('It has logged sets. Merge it into another exercise instead.');
-    if (!await ask(`Delete "${x.name}"?`, 'Delete', true)) return;
+    const w = t.closest('.sheet'), x = w.x, all = [...DB.sessions, ...DB.trash];
+    if (all.some(s => s.exercises.some(e => e.exId === x.id && !blankEx(e)))) return toast('It has logged sets. Merge it into another exercise instead.');
+    // Never logged (made by mistake, say): gone at once together with its empty entries. Only one that sits in a routine is asked about.
+    if (DB.templates.some(tp => tp.exIds.includes(x.id)) && !await ask(`Delete "${x.name}"?`, 'Delete', true)) return;
+    for (const s of all) s.exercises = s.exercises.filter(e => e.exId !== x.id);
     DB.exercises = DB.exercises.filter(e => e !== x); DB.templates.forEach(tp => tp.exIds = tp.exIds.filter(i => i !== x.id)); persist(); closeSheet(w);
   },
   async calPast() {
