@@ -72,6 +72,7 @@ assert.ok(DB.sessions.includes(s) && U2.exIds.length === 2);
 // An untouched new session is discarded on close.
 A.new(); const empty = cur; closeEd(); assert.ok(!DB.sessions.includes(empty));
 A.new(); const cancelled = cur; A.tag({ dataset: { t: 'Upper 2' } }); A.wizBack(); assert.ok(!DB.sessions.includes(cancelled) && !DB.queue.length); // Cancel on step 1
+A.new(); const later = cur; A.wizNext(); A.wizNext(); A.wizCancel(); assert.ok(!DB.sessions.includes(later) && !DB.queue.length); // Cancel on step 3
 
 // Deleting moves a session to the 30-day bin; restore brings it back; old entries are purged.
 openSes(s); trashCur();

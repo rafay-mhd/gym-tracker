@@ -36,7 +36,7 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.12.02-1'; // shown in Settings > About; bump with each release
+const VERSION = '2026.12.06-1'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
@@ -312,12 +312,12 @@ const SP = {
   places: () => shead('Gyms and partners') + ['location', 'with'].map(f => `<h2>${f === 'with' ? 'Partners' : 'Gyms'}</h2><section class="card rows">${tally(f).map(([v, n]) => `<button class="rw" data-a="rename" data-f="${f}" data-v="${esc(v)}"><span><b>${esc(v)}</b></span><small>${n}×</small>${I.pen}</button>`).join('') || '<p class="empty sm">None yet</p>'}</section>`).join(''),
   sync: s => shead('Google sync') + `<section class="card"><label>Google script URL<input class="nm" value="${esc(s.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <p class="hint" id="sstat">${esc(syncStat())}</p>
-    <div class="g2"><button class="add ghost" data-a="syncNow">Back up now</button><button class="add ghost" data-a="restore">Restore</button></div></section>
+    <div class="g2"><button class="add" data-a="syncNow">Back up now</button><button class="add" data-a="restore">Restore</button></div></section>
     <h2>What gets synced</h2><section class="card rows">${tg('cal', 'Calendar events')}${tg('bak', 'Drive backup')}</section>
     <h2>Event title</h2><section class="card rows">${[['a', 'Gym · Upper 2'], ['b', 'Upper 2 @ FitX Neuperlach'], ['c', 'Gym']].map(([v, l]) => pick('title', v, l, (s.title || 'a') === v)).join('')}</section>
     ${DB.sessions.some(x => !x.app) ? `<button class="add ghost" data-a="calPast">Add ${DB.sessions.filter(x => !x.app).length} past sessions to calendar</button>` : ''}`,
   look: s => shead('Appearance') + `<h2>Accent colour</h2><section class="card"><div class="chips">${ACC.map(c => `<button class="sw${c === s.accent ? ' on' : ''}" style="--c:${c}" data-a="accent" data-c="${c}" aria-label="Accent colour ${c}"></button>`).join('')}</div></section>`,
-  data: () => shead('Data') + `<section class="card"><div class="g2"><label class="add ghost file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add ghost" data-a="export">Export file</button></div></section>
+  data: () => shead('Data') + `<section class="card"><div class="g2"><label class="add file">Import file<input type="file" accept=".json,application/json" hidden></label><button class="add" data-a="export">Export file</button></div></section>
     <section class="card rows" style="margin-top:10px"><button class="rw" data-a="trash"><span><b>Deleted sessions</b></span><small>${DB.trash.length || ''}</small>${I.chev}</button></section>`,
   about: () => shead('About') + `<section class="card rows"><div class="rw"><span><b>Version</b></span><small>${VERSION}</small></div><div class="rw"><span><b>Sessions logged</b></span><small>${DB.sessions.length}</small></div></section>
     <button class="add ghost" data-a="update">Check for update</button><p class="hint">Muscle figure artwork: react-native-body-highlighter (MIT licence).</p>`,
@@ -438,7 +438,7 @@ let wiz = -1;
 function showEd() { const ed = $('#ed'); DB.settings.open = cur.id; save(); ed.hidden = false; ed.scrollTop = 0; requestAnimationFrame(() => ed.classList.add('show')); }
 function renderWiz() {
   const [k, q] = STEPS[wiz];
-  $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="wizBack">${wiz ? 'Back' : 'Cancel'}</button><div class="dots">${STEPS.map((_, i) => `<i class="${i <= wiz ? 'on' : ''}"></i>`).join('')}</div><span></span></div>
+  $('#ed').innerHTML = `<div class="edbar"><button class="txt" data-a="wizBack">${wiz ? 'Back' : 'Cancel'}</button><div class="dots">${STEPS.map((_, i) => `<i class="${i <= wiz ? 'on' : ''}"></i>`).join('')}</div>${wiz ? '<button class="txt" data-a="wizCancel">Cancel</button>' : '<span></span>'}</div>
     <div class="edbody wiz"><h1>${q}</h1>${F[k]()}<button class="add acc" data-a="wizNext">${wiz === STEPS.length - 1 ? 'Start logging' : 'Continue'}</button></div>`;
   renderTags(); $('#ed').scrollTop = 0;
 }
@@ -725,6 +725,9 @@ const A = {
   wizNext() { if (++wiz < STEPS.length) return renderWiz(); wiz = -1; renderEd(); $('#ed').scrollTop = 0; },
   wizBack() {
     if (wiz > 0) { wiz--; return renderWiz(); }
+    A.wizCancel();
+  },
+  wizCancel() {
     cur.exercises = []; cur.tags = []; cur.note = ''; dirty = false; closeEd(); // cancel: nothing is kept or synced
   },
   open(t) { const s = DB.sessions.find(s => s.id === t.dataset.id); if (!s) return; $$('.sheet').forEach(closeSheet); openSes(s); },

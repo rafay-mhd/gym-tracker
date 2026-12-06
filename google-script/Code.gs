@@ -13,7 +13,21 @@
  */
 var BACKUP_NAME = 'gym-tracker-backup.json';
 var PREVIOUS_NAME = 'gym-tracker-backup-previous.json';
-var CALENDAR_ID = ''; // leave empty for your main calendar, or paste a calendar ID
+// Gym events go into your calendar with this name (your main calendar if none has it).
+var CALENDAR_NAME = 'Sport';
+
+function gymCalendar() {
+  return CalendarApp.getCalendarsByName(CALENDAR_NAME)[0] || CalendarApp.getDefaultCalendar();
+}
+// Events made before the calendar was switched live in the main calendar, so look there too.
+function findEvent(cal, evId) {
+  if (!evId) return null;
+  var cals = [cal, CalendarApp.getDefaultCalendar()];
+  for (var i = 0; i < cals.length; i++) {
+    try { var ev = cals[i].getEventById(evId); if (ev) return ev; } catch (err) { /* not in this calendar */ }
+  }
+  return null;
+}
 
 function doGet() {
   return out({ ok: true, message: 'Gym tracker script is running.' });
@@ -26,11 +40,11 @@ function doPost(e) {
     var req = JSON.parse(e.postData.contents);
     if (req.action === 'restore') return out({ ok: true, backup: readBackup() });
 
-    var cal = CALENDAR_ID ? CalendarApp.getCalendarById(CALENDAR_ID) : CalendarApp.getDefaultCalendar();
+    var cal = gymCalendar();
     var props = PropertiesService.getScriptProperties();
     (req.ops || []).forEach(function (o) {
       var key = 'ev_' + o.id, evId = props.getProperty(key), ev = null;
-      if (evId) { try { ev = cal.getEventById(evId); } catch (err) { ev = null; } }
+      ev = findEvent(cal, evId);
       if (o.op === 'delete') {
         if (ev) { try { ev.deleteEvent(); } catch (err) { /* already gone */ } }
         props.deleteProperty(key);
@@ -38,6 +52,8 @@ function doPost(e) {
       }
       var start = new Date(o.start), end = new Date(o.end);
       if (isNaN(start) || isNaN(end) || end <= start) throw new Error('Bad time for session ' + o.id);
+      // An event still in the old calendar is replaced by a new one in the gym calendar.
+      if (ev && ev.getOriginalCalendarId() !== cal.getId()) { try { ev.deleteEvent(); } catch (err) { /* already gone */ } ev = null; }
       if (ev) {
         ev.setTitle(String(o.title)); ev.setTime(start, end);
         ev.setLocation(String(o.location || '')); ev.setDescription(String(o.description || ''));
@@ -53,6 +69,22 @@ function doPost(e) {
   } finally {
     try { lock.releaseLock(); } catch (err) { /* the lock was never taken */ }
   }
+}
+
+// Run once from the editor (pick moveOldEvents, then Run): moves the gym events already made into the gym calendar.
+// If it stops at the time limit, run it again; events already moved are skipped.
+function moveOldEvents() {
+  var cal = gymCalendar(), props = PropertiesService.getScriptProperties(), all = props.getProperties(), moved = 0;
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf('ev_') !== 0) return;
+    var ev = findEvent(cal, all[key]);
+    if (!ev || ev.getOriginalCalendarId() === cal.getId()) return;
+    var copy = cal.createEvent(ev.getTitle(), ev.getStartTime(), ev.getEndTime(), { location: ev.getLocation(), description: ev.getDescription() });
+    props.setProperty(key, copy.getId());
+    ev.deleteEvent();
+    moved++;
+  });
+  Logger.log(moved + ' events moved to ' + cal.getName());
 }
 
 function fileNamed(name) {
