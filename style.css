@@ -162,14 +162,16 @@ html:has(.sheet,.dlg,#ed.show){overflow:hidden}
 .bd{touch-action:none}
 
 /* ---------- sheets ---------- */
-.sheet{position:fixed;inset:0;z-index:30}
+.sheet{position:fixed;left:0;right:0;top:var(--vvt,0);height:var(--vvh,100%);z-index:30}
 .bd{position:absolute;inset:0;background:rgba(0,0,0,.62);opacity:0;transition:opacity .3s}
-.panel{position:absolute;left:0;right:0;bottom:0;max-height:90dvh;overflow-y:auto;background:#0c0c0e;border-top:1px solid var(--line);border-radius:28px 28px 0 0;padding:8px 18px calc(env(safe-area-inset-bottom) + 20px);transform:translateY(100%);transition:transform .4s var(--ease)}
+.panel{position:absolute;left:0;right:0;bottom:0;max-height:90%;overflow-y:auto;background:#0c0c0e;border-top:1px solid var(--line);border-radius:28px 28px 0 0;padding:8px 18px calc(env(safe-area-inset-bottom) + 20px);transform:translateY(100%);transition:transform .4s var(--ease)}
 .panel>*{max-width:484px;margin-left:auto;margin-right:auto}
 .panel::before{content:"";display:block;width:38px;height:4px;border-radius:2px;background:var(--s3);margin:4px auto 6px}
-.tall .panel{height:90dvh}
+.tall .panel{height:90%}
 .sheet.show .bd{opacity:1}.sheet.show .panel{transform:none}
 .search{margin:8px auto 6px}
+/* the search stays on top while the list under it scrolls */
+.tall .search{position:sticky;top:0;z-index:1;box-shadow:0 -8px 0 #0c0c0e}
 .prow{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
 .prow>button:first-child,button.prow{flex:1;display:flex;align-items:center;gap:10px;padding:12px 4px;min-width:0;width:100%}
 .prow b,.prow small{display:block}

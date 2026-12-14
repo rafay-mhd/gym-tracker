@@ -165,6 +165,16 @@ jn.exercises[0].sets[0].r = 77; assert.ok(!junk(jn) && !fresh(jn.exercises[0], j
 jn.exercises = [entry('row', jn)]; A.delSes();
 assert.ok(cur === null && !DB.sessions.includes(jn) && !DB.trash.includes(jn));
 
+// Muscle groups: the starting list; picking one brings in the routine exercises that work it, un-picking takes them out.
+assert.deepEqual(DB.groups.map(g => g.name), GRP0); assert.ok(!grp('Arms') && grp('Forearms'));
+A.new(); const mg = cur; A.tag({ dataset: { t: 'Triceps' } }); assert.deepEqual(mg.exercises.map(e => e.exId), ['dips']);
+A.tag({ dataset: { t: 'Back' } }); A.tag({ dataset: { t: 'Triceps' } }); assert.deepEqual(mg.exercises.map(e => e.exId), ['row']);
+A.wizCancel();
+// Imported groups are matched by name and checked; a deleted starting group stays deleted.
+fill({ groups: [{ id: 'gx', name: 'chest', muscles: ['chest'] }, { id: 'gy', name: 'Neck', muscles: ['neck', 'back'] }] });
+assert.equal(DB.groups.length, GRP0.length + 1); assert.deepEqual(grp('Neck').muscles, ['back']);
+DB.groups = DB.groups.filter(g => g.name !== 'Calves'); seedGroups(); assert.ok(!grp('Calves'));
+
 if (fs.existsSync('private/import.json')) {                                // real notes, when present
   DB = blank(); const k = merge(JSON.parse(fs.readFileSync('private/import.json', 'utf8')));
   for (const s of DB.sessions) for (const e of s.exercises) assert.ok(exById(e.exId), 'unknown exercise ' + e.exId);

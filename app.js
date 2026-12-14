@@ -36,11 +36,12 @@ const I = {
 };
 
 const WITH = /\s*,\s*/;
-const VERSION = '2026.12.06-1'; // shown in Settings > About; bump with each release
+const VERSION = '2026.12.14-1'; // shown in Settings > About; bump with each release
 const KG_LB = 2.20462; // the log is always stored in kg; lb is display and entry only
 const U = () => DB.settings.unit === 'lb' ? 'lb' : 'kg';
 const toU = kg => U() === 'lb' ? kg * KG_LB : kg, fromU = v => U() === 'lb' ? v / KG_LB : v, fw = kg => fmt(toU(kg));
-const BASE = ['Arms', 'Chest', 'Back', 'Biceps', 'Triceps', 'Shoulders', 'Abs', 'Core'];
+// Starting muscle groups; the owner edits them in the session editor. Combined ones (Upper, Legs) are routines.
+const GRP0 = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Forearms', 'Abs', 'Glutes', 'Quads', 'Hamstrings', 'Calves'];
 const MUS = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'forearms', 'abs', 'glutes', 'quads', 'hamstrings', 'calves', 'adductors'];
 const LEG = ['glutes', 'quads', 'hamstrings', 'calves', 'adductors'], ARM = ['biceps', 'triceps', 'forearms'];
 const TAGM = { 'Full Body': MUS, Upper: ['chest', 'back', 'shoulders', ...ARM], Legs: LEG, Arms: ARM, Chest: ['chest'], Back: ['back'], Biceps: ['biceps'], Triceps: ['triceps'], Shoulders: ['shoulders'], Abs: ['abs'], Core: ['abs'] };
@@ -48,7 +49,7 @@ const ACC = ['#d4ff3a', '#ff7a1a', '#4da3ff', '#ff4d6d', '#f2f2f2'];
 
 /* ---------- storage ---------- */
 // shortcut: whole DB in one localStorage key (5 MB cap, roughly 10+ years of logs); move to IndexedDB if an export nears 4 MB.
-const blank = () => ({ version: 1, exercises: [], templates: [], sessions: [], trash: [], requests: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
+const blank = () => ({ version: 1, exercises: [], templates: [], groups: [], sessions: [], trash: [], requests: [], bw: [], settings: { url: '', accent: ACC[0] }, queue: [] });
 const arr = v => Array.isArray(v) ? v : [], txt = v => v == null ? '' : String(v);
 // Stored data is read here and checked item by item by fill() at boot.
 // Data that cannot be read is set aside under another key, so the next save does not wipe it.
@@ -129,7 +130,7 @@ function seedRoutines() {
 function fill(d) {
   d = d && typeof d === 'object' ? d : {};
   const add = [];
-  for (const k of ['exercises', 'templates', 'sessions', 'trash', 'requests']) {
+  for (const k of ['exercises', 'templates', 'groups', 'sessions', 'trash', 'requests']) {
     const ses = k === 'sessions' || k === 'trash', have = new Set((ses ? [...DB.sessions, ...DB.trash] : DB[k]).map(x => x.id));
     for (const x of arr(d[k])) {
       if (!x || typeof x !== 'object' || x.id == null || have.has(x.id = String(x.id))) continue;
@@ -141,6 +142,10 @@ function fill(d) {
         if (t && !t.exIds.length) t.exIds = x.exIds;
         if (t || !x.name) continue;
       }
+      if (k === 'groups') {
+        x.name = txt(x.name).trim(); x.muscles = arr(x.muscles).filter(m => MUS.includes(m));
+        if (!x.name || DB.groups.some(g => g.name.toLowerCase() === x.name.toLowerCase())) continue;
+      }
       if (ses) { clean(x); if (k === 'trash') x.deletedAt = +x.deletedAt || Date.now(); else add.push(x); }
       if (k === 'requests') { x.text = txt(x.text); x.at = +x.at || Date.now(); }
       DB[k].push(x);
@@ -150,10 +155,21 @@ function fill(d) {
   sortSes();
   return add;
 }
+// One-time: the starting muscle groups. Later imports and restores bring the owner's own list.
+function seedGroups() {
+  if (DB.settings.grp) return;
+  for (const n of GRP0) if (!DB.groups.some(g => g.name === n)) DB.groups.push({ id: uid('g'), name: n, muscles: [n.toLowerCase()] });
+  DB.settings.grp = true;
+}
+const grp = n => DB.groups.find(g => g.name === n);
+// Exercises from all routines that work a muscle group, in routine order.
+const grpEx = g => [...new Set(DB.templates.flatMap(t => t.exIds))].filter(id => exById(id)?.muscles.some(m => g.muscles.includes(m)));
+// The exercises a picked routine or muscle group brings into a session.
+const tagEx = n => { const tp = DB.templates.find(x => x.name === n), g = grp(n); return tp ? tp.exIds : g ? grpEx(g) : []; };
 function merge(d) {
   const add = fill(d);
   for (const s of add) if (s.bodyweight) setBw(s.date, s.bodyweight);
-  seedRoutines(); persist();
+  seedRoutines(); seedGroups(); persist();
   return add.length;
 }
 
@@ -471,12 +487,13 @@ function renderTags() {
     r.innerHTML = DB.templates.map(t => `<button class="chip${on(t.name)}" data-a="tag" data-t="${esc(t.name)}">${esc(t.name)}</button>`).join('') +
       (cur.with ? `<button class="chip${cur.follow ? ' on' : ''}" data-a="follow">Following ${esc(cur.with)}'s schedule</button>` : '') +
       '<button class="chip ghost" data-a="newTpl">+ New</button>' + (DB.templates.length ? '<button class="chip ghost" data-a="tpls">Edit</button>' : '');
-    $('#tags').innerHTML = BASE.map(t => `<button class="chip${on(t)}" data-a="tag" data-t="${t}">${t}</button>`).join('');
+    $('#tags').innerHTML = DB.groups.map(g => `<button class="chip${on(g.name)}" data-a="tag" data-t="${esc(g.name)}">${esc(g.name)}</button>`).join('') +
+      '<button class="chip ghost" data-a="newGrp">+ New</button>' + (DB.groups.length ? '<button class="chip ghost" data-a="grps">Edit</button>' : '');
   }
   renderLoad(); metaSum();
 }
 function renderLoad() {
-  const box = $('#load'), base = cur.tags.filter(t => BASE.includes(t)); let h = '';
+  const box = $('#load'), base = cur.tags.filter(grp); let h = '';
   if (!box) return;
   if (!cur.exercises.length && base.length) {
     const p = DB.sessions.findLast(s => s !== cur && s.exercises.length && base.every(t => s.tags.includes(t)));
@@ -561,6 +578,12 @@ function dragInit(list, sel, done) {
 }
 
 /* ---------- sheets ---------- */
+// iOS leaves fixed layers under the keyboard and scrolls the page while typing; sheets follow the visible area instead.
+{
+  const vv = globalThis.visualViewport, r = document.documentElement.style;
+  const fit = () => { r.setProperty('--vvh', vv.height + 'px'); r.setProperty('--vvt', vv.offsetTop + 'px'); };
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
+}
 function sheet(html, cls = '') {
   const w = document.createElement('div'); w.className = 'sheet ' + cls;
   w.innerHTML = `<div class="bd" data-a="closeSheet"></div><div class="panel" role="dialog" aria-modal="true">${html}</div>`;
@@ -606,7 +629,7 @@ let pickCb;
 function picker(cb, has) {
   pickCb = cb;
   const w = sheet('<input class="search" placeholder="Search or create an exercise" autocomplete="off"><div class="plist"></div>', 'tall');
-  const inp = $('input', w), want = new Set((cur?.tags || []).flatMap(t => TAGM[t] || [])), used = {};
+  const inp = $('input', w), want = new Set((cur?.tags || []).flatMap(t => grp(t)?.muscles || TAGM[t] || [])), used = {};
   DB.sessions.forEach(s => s.exercises.forEach(e => used[e.exId] = s.date));
   const hit = x => x.muscles.some(m => want.has(m));
   (w.redraw = () => {
@@ -640,15 +663,29 @@ function tplSheet(t, isNew) {
   $('.nm', w).oninput = e => t.name = e.target.value;
   w.onclose = () => {
     t.name = t.name.trim();
-    const low = t.name.toLowerCase(), clash = BASE.some(b => b.toLowerCase() === low) || DB.templates.some(x => x !== t && x.name.toLowerCase() === low);
+    const low = t.name.toLowerCase(), clash = DB.groups.some(b => b.name.toLowerCase() === low) || DB.templates.some(x => x !== t && x.name.toLowerCase() === low);
     if (clash) toast('That name is already used');
     if (w.gone || ((!t.name || clash) && isNew)) DB.templates = DB.templates.filter(x => x !== t);
     else if (!t.name || clash) t.name = old;
     else {
       if (old && old !== t.name) [...DB.sessions, ...DB.trash].forEach(s => s.tags = s.tags.map(x => x === old ? t.name : x));
-      if (isNew && cur && !cur.tags.includes(t.name)) { cur.tags.push(t.name); loadTpl(t); dirty = true; }
+      if (isNew && cur && !cur.tags.includes(t.name)) { cur.tags.push(t.name); loadIds(t.exIds); dirty = true; }
     }
     save(); if (cur) { renderTags(); renderExs(); } else render(true);
+  };
+}
+function grpSheet(g, isNew) {
+  const w = sheet(`<h3>${isNew ? 'New muscle group' : 'Edit muscle group'}</h3><label>Name<input class="nm" value="${esc(g.name)}"></label><p class="hint" style="margin-top:16px">Muscles</p>
+    <div class="chips">${MUS.map(m => `<button class="chip${g.muscles.includes(m) ? ' on' : ''}" data-a="exMus" data-m="${m}" style="text-transform:capitalize">${m}</button>`).join('')}</div>
+    <div class="g2"><button class="add danger" data-a="grpDel">Delete</button><button class="add acc" data-a="closeSheet">Done</button></div>`);
+  w.x = g; // exMus toggles w.x.muscles
+  w.onclose = () => {
+    const old = g.name, v = $('.nm', w).value.trim(), low = v.toLowerCase();
+    const clash = [...DB.groups, ...DB.templates].some(x => x !== g && x.name.toLowerCase() === low);
+    if (clash) toast('That name is already used');
+    if (w.gone || (isNew && (!v || clash))) DB.groups = DB.groups.filter(x => x !== g);
+    else if (v && !clash && v !== old) { g.name = v; if (old) [...DB.sessions, ...DB.trash].forEach(s => s.tags = s.tags.map(x => x === old ? v : x)); }
+    save(); if (cur) renderTags(); else render(true);
   };
 }
 
@@ -702,7 +739,7 @@ const syncStat = () => {
 /* ---------- actions ---------- */
 const exI = t => +t.closest('.ex').dataset.i;
 // Add a routine's exercises to the open session, each prefilled from the last time it was done.
-const loadTpl = tp => { for (const id of tp.exIds) if (exById(id) && !cur.exercises.some(e => e.exId === id)) cur.exercises.push(entry(id, cur)); };
+const loadIds = ids => { for (const id of ids) if (exById(id) && !cur.exercises.some(e => e.exId === id)) cur.exercises.push(entry(id, cur)); };
 const A = {
   tab(t) { tab = t.dataset.tab; sp = ''; render(); scrollTo(0, 0); },
   sp(t) { if (t.dataset.p) t.classList.add('hit'); go(t.dataset.p, !t.dataset.p); },
@@ -764,12 +801,12 @@ const A = {
     touch(); setOpts(f); renderTags();
   },
   tag(t) {
-    const n = t.dataset.t, on = !cur.tags.includes(n), tp = DB.templates.find(x => x.name === n);
+    const n = t.dataset.t, on = !cur.tags.includes(n), ids = tagEx(n);
     cur.tags = on ? [...cur.tags, n] : cur.tags.filter(x => x !== n);
-    if (on && tp) loadTpl(tp);
-    else if (tp) { // un-picking a routine takes its exercises out again, except ones already edited or shared with another picked routine
-      const keep = new Set(cur.tags.flatMap(x => DB.templates.find(r => r.name === x)?.exIds || []));
-      cur.exercises = cur.exercises.filter(e => !tp.exIds.includes(e.exId) || keep.has(e.exId) || JSON.stringify(e) !== JSON.stringify(entry(e.exId, cur)));
+    if (on) loadIds(ids);
+    else { // un-picking takes its exercises out again, except ones already edited or brought in by another pick
+      const keep = new Set(cur.tags.flatMap(tagEx));
+      cur.exercises = cur.exercises.filter(e => !ids.includes(e.exId) || keep.has(e.exId) || JSON.stringify(e) !== JSON.stringify(entry(e.exId, cur)));
     }
     touch(); renderTags(); renderExs();
   },
@@ -790,6 +827,11 @@ const A = {
     if (DB.templates.length === 1) return tplSheet(DB.templates[0]);
     sheet('<h3>Routines</h3>' + DB.templates.map(t => `<button class="ses" data-a="tplOpen" data-id="${esc(t.id)}"><span class="mid"><b>${esc(t.name)}</b><small>${t.exIds.length} exercises</small></span>${I.chev}</button>`).join(''));
   },
+  newGrp() { const g = { id: uid('g'), name: '', muscles: [] }; DB.groups.push(g); grpSheet(g, true); },
+  grps() { sheet('<h3>Muscle groups</h3>' + DB.groups.map(g => `<button class="ses" data-a="grpOpen" data-id="${esc(g.id)}"><span class="mid"><b>${esc(g.name)}</b><small>${g.muscles.join(', ') || 'no muscles set'}</small></span>${I.chev}</button>`).join('')); },
+  grpOpen(t) { closeSheet(t.closest('.sheet')); grpSheet(DB.groups.find(x => x.id === t.dataset.id)); },
+  // a muscle group is only a label (sessions keep their tags), so it goes without a question
+  grpDel(t) { const w = t.closest('.sheet'); w.gone = true; closeSheet(w); },
   tplOpen(t) { closeSheet(t.closest('.sheet')); tplSheet(DB.templates.find(x => x.id === t.dataset.id)); },
   tplAdd(t) { const w = t.closest('.sheet'); picker(id => { w.t.exIds.push(id); save(); w.redraw(); }, w.t.exIds); },
   tplRm(t) { const w = t.closest('.sheet'); w.t.exIds.splice(+t.closest('.trow').dataset.i, 1); save(); w.redraw(); },
@@ -885,7 +927,7 @@ const A = {
       const b = (await post({ action: 'restore' })).backup, n = arr(b?.sessions).filter(x => x && x.id != null).length;
       if (!n) throw new Error('No backup found');
       if (!await ask(`Replace everything on this phone with the Drive backup of ${n} ${n === 1 ? 'session' : 'sessions'}?`, 'Replace', true)) return;
-      DB = { ...blank(), settings: { ...DB.settings, seeded: true } }; fill(b); persist(); render(); toast('Restored'); // seeded: a backup already holds the routines as the owner left them
+      DB = { ...blank(), settings: { ...DB.settings, seeded: true, grp: arr(b.groups).length > 0 } }; fill(b); seedGroups(); persist(); render(); toast('Restored'); // seeded: a backup already holds the routines as the owner left them
     } catch (e) { toast('Failed: ' + e.message); }
   },
   async export() {
@@ -901,7 +943,7 @@ document.addEventListener('click', e => { const t = e.target.closest?.('[data-a]
 document.addEventListener('gesturestart', e => e.preventDefault());
 const applyAccent = () => document.documentElement.style.setProperty('--acc', ACC.includes(DB.settings.accent) ? DB.settings.accent : ACC[0]);
 const purge = () => { DB.trash = DB.trash.filter(s => Date.now() - s.deletedAt < 30 * 864e5); };
-applyAccent(); fill(RAW); RAW = null; purge(); seedRoutines(); render(); flush();
+applyAccent(); fill(RAW); RAW = null; purge(); seedRoutines(); seedGroups(); render(); flush();
 { const o = DB.sessions.find(s => s.id === DB.settings.open); if (o) openSes(o); } // closed or reloaded mid-session: carry on where it stopped
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker; let had = !!sw.controller, upT;
