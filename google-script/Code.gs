@@ -15,9 +15,14 @@ var BACKUP_NAME = 'gym-tracker-backup.json';
 var PREVIOUS_NAME = 'gym-tracker-backup-previous.json';
 // Gym events go into your calendar with this name (your main calendar if none has it).
 var CALENDAR_NAME = 'Sport';
+// Shown when the script URL is opened in a browser, to check which version is deployed.
+var SCRIPT_VERSION = '2026-12-14';
 
 function gymCalendar() {
-  return CalendarApp.getCalendarsByName(CALENDAR_NAME)[0] || CalendarApp.getDefaultCalendar();
+  // Matched loosely (case, spaces), so a stray space in the calendar's name still finds it.
+  var want = CALENDAR_NAME.trim().toLowerCase();
+  var hit = CalendarApp.getAllCalendars().filter(function (c) { return c.getName().trim().toLowerCase() === want; })[0];
+  return hit || CalendarApp.getDefaultCalendar();
 }
 // Events made before the calendar was switched live in the main calendar, so look there too.
 function findEvent(cal, evId) {
@@ -30,7 +35,7 @@ function findEvent(cal, evId) {
 }
 
 function doGet() {
-  return out({ ok: true, message: 'Gym tracker script is running.' });
+  return out({ ok: true, message: 'Gym tracker script is running.', version: SCRIPT_VERSION, calendar: gymCalendar().getName() });
 }
 
 function doPost(e) {
